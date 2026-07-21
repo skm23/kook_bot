@@ -14,17 +14,24 @@ import random
 import aiohttp
 import asyncio
 import datetime
-import traceback
+import kookvoice
 import statistics
 from loguru import logger
 from threading import Thread
 from dotenv import load_dotenv
-from typing import  Dict, List, Set
+from typing import  Dict, List, Set, Union
 from khl import Bot, Message, EventTypes, Event
 from khl.card import Card, CardMessage, Module, Element, Types
 
 from config1 import get_json
 load_dotenv('config1\.env')
+
+"""
+日志配置
+"""
+if get_json.log_create == 1:
+    logger.add("log\kook_bot.log", encoding='utf-8')
+
 
 """
 bot_token
@@ -34,21 +41,32 @@ BOT_TOKEN = os.getenv('BOT_TOKEN')
 bot = Bot(token=BOT_TOKEN)
 ADMIN_USER_IDS = os.getenv('ADMIN_USER_IDS')
 
-from func import guess_manager, GameSession, group_manager, Ch_Tavern, calculator
+async def verify_token() -> bool:
+    """验证token有效性"""
+    try:
+        response = await bot.client.gate.request('GET', 'guild/list')
+        if not isinstance(response, dict):
+            logger.warning("API响应格式错误")
+            raise ValueError("API响应格式错误")
+        items = response.get('items', [])
+        if not isinstance(items, list):
+            logger.warning("items应为列表类型")
+            raise ValueError("items应为列表类型")
+        logger.success(f"Token验证成功，可访问 {len(items)} 个服务器")
+        return True
+    except Exception as e:
+        logger.warning(f"Token验证失败: {str(e)}")
+        return False
 
 
-"""
-日志配置
-"""
-if get_json.log_create == 1:
-    logger.add("log\kook_bot.log")
+from func import guess_manager, GameSession, group_manager, Ch_Tavern, calculator, GUIConsole
 
 """
 猜数字
 """
 @bot.command(name='猜', prefixes=['/'])
 async def guess_command(msg: Message, number: str, *args):
-    #猜数字
+    """猜数字"""
     try:
         chnnel_id = msg.ctx.channel.id
         user_id = msg.author.id
@@ -137,7 +155,7 @@ async def guess_command(msg: Message, number: str, *args):
 
 @bot.command(name='新游戏', prefixes=['/'])
 async def newgame_command(msg: Message, *args):
-    #开始新游戏新命令
+    """开始新游戏新命令"""
     try:
         channel_id = msg.ctx.channel.id
         user_id = msg.author.id
@@ -175,7 +193,7 @@ async def newgame_command(msg: Message, *args):
 
 @bot.command(name='提示', prefixes=['/'])
 async def hint_command(msg: Message, *args):
-    #提示
+    """提示"""
     try:
         channel_id = msg.ctx.channel.id
         user_id = msg.author.id
@@ -233,7 +251,7 @@ async def hint_command(msg: Message, *args):
 
 @bot.command(name='结束', prefixes=['/'])
 async def endgame_command(msg: Message, *args):
-    #结束游戏
+    """结束游戏"""
     try:
         channel_id = msg.ctx.channel.id
         user_id = msg.author.id
@@ -293,7 +311,7 @@ async def endgame_command(msg: Message, *args):
 
 @bot.command(name='排行榜', prefixes=['/'])
 async def leaderboard_command(msg: Message, *args):
-    #排行榜显示
+    """排行榜显示"""
     try:
         leaderboard = guess_manager.get_leaderboard()
 
@@ -343,7 +361,7 @@ async def leaderboard_command(msg: Message, *args):
         await send_error_message(msg, "显示排行榜时出现错误")
 
 async def send_guess_result(msg: Message, result: dict, game: GameSession, is_first_guess: bool, *args):
-    #发送猜测结果
+    """发送猜测结果"""
     status_emoji = "🎯" if is_first_guess else "🔄"
 
     card = Card(
@@ -459,7 +477,7 @@ async def start_command(msg:Message, *args):
 
 @bot.command(name='j', prefixes=['/'])
 async def join_command(msg: Message, *args):
-    #报名参加分组命令
+    """报名参加分组命令"""
     try:
         if not group_manager.is_collecting:
             #统计未开始
@@ -520,7 +538,7 @@ async def join_command(msg: Message, *args):
 
 @bot.command(name='end', prefixes=['/'])
 async def end_command(msg: Message, group_count: str, *args):
-    #结束统计并分组命令
+    """结束统计并分组命令"""
     try:
         if not group_manager.is_collecting:
             #统计未开始
@@ -621,7 +639,7 @@ async def end_command(msg: Message, group_count: str, *args):
 
 @bot.command(name="status", prefixes=['/'])
 async def status_command(msg: Message, *args):
-    #查看当前统计状态
+    """查看当前统计状态"""
     try:
         if not group_manager.is_collecting:
             card = Card(
@@ -1454,6 +1472,48 @@ async def deal_cards(msg: Message, game, *args):
     await msg.reply(CardMessage(card))
 
 """
+加入语言频道
+"""
+# 获取用户所在语言频道
+async def find_user_voice_channel(gid: str, aid: str) -> Union[str, None]:
+    """查找用户所在的语音频道"""
+    logger.info(f"获取用户 {aid} 在服务器 {gid} 的语音频道ID")
+    try:
+        voice_channel_ = await bot.client.gate.request('GET', 'channel-user/get-joined-channel',
+                                                   params={'guild_id': gid, 'user_id': aid})
+        if voice_channel_ and "items" in voice_channel_:
+            voice_channel = voice_channel_["items"]
+            if voice_channel:
+                logger.info(f"用户 {aid} 当前语音频道ID: {voice_channel[0]['id']}")
+                return voice_channel[0]['id']
+        logger.warning(f"用户 {aid} 不在任何语音频道")
+        return None
+    except Exception as e:
+        logger.error(f"获取语音频道ID异常: {e}")
+        return None
+
+@bot.command(name='加入')
+async def join_cmd(msg: Message):
+    """加入用户所在语音频道"""
+    try:
+        voice_channel = await find_user_voice_channel(msg.ctx.guild.id, msg.author_id)
+        if voice_channel:
+            # 使用kookvoice.Player加入语音频道
+            player = kookvoice.Player(msg.ctx.guild.id, voice_channel, BOT_TOKEN)
+            player.join()
+            
+            # 获取频道信息
+            voice_channel_info = await bot.client.fetch_public_channel(voice_channel)
+            await msg.reply(f"✅ 已加入语音频道 #{voice_channel_info.name}")
+            logger.success(f"✅ 已加入语音频道 #{voice_channel_info.name} id 为: {voice_channel_info.id}")
+            return True
+        await msg.reply("❌ 您当前不在语音频道中")
+    except Exception as e:
+        logger.warning(f"加入命令出错: {e}")
+        await msg.reply("⚠️ 加入失败，请检查权限或稍后再试")
+
+
+"""
 哈希值计算
 """
 @bot.command(name='hash', prefixes=['/'])
@@ -1484,7 +1544,7 @@ async def hash_command(msg: Message, *args):
 command_timestamps: Dict[str, float] = {}
 
 async def measure_ping():
-    #测试网络延迟
+    """测试网络延迟"""
     latencies = []
     url = "https://www.baidu.com"
 
@@ -1519,7 +1579,7 @@ async def measure_ping():
 
 @bot.command(name='ping', prefixes=['/'])
 async def ping_command(msg: Message, *args):
-    #ping命令
+    """ping命令"""
     user_id = msg.author.id
     current_time = time.time()
 
@@ -1637,7 +1697,7 @@ async def ping_command(msg: Message, *args):
 """
 @bot.command(name='time', prefixes=['/'])
 async def time_command(msg: Message, *args):
-    #time命令
+    """time命令"""
     try:
         current_time = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -1770,7 +1830,7 @@ async def welcome_new_member(bot, event: Event):
     user_id = event.body['user_id']
 
     #发送欢迎消息
-    channel = await bot.fetch_public_channel('7125355179539829')
+    channel = await bot.client.fetch_public_channel('7125355179539829')
     await channel.send(f'欢迎新成员 (met){user_id}(met) 加入服务器！')
 
 """
@@ -1817,7 +1877,7 @@ async def hashhelp(msg: Message):
 
 @bot.command(name="分组", prefixes=['/'])
 async def help_command(msg: Message):
-    #分组帮助命令
+    """分组帮助命令"""
     card = Card(
         Module.Header("🤖 分组统计机器人帮助"),
         Module.Section(
@@ -1848,7 +1908,7 @@ async def help_command(msg: Message):
 
 @bot.command(name='猜数字', prefixes=['/'])
 async def guesshelp_command(msg: Message):
-    #猜数字帮助命令
+    """猜数字帮助命令"""
     card = Card(
         Module.Header("🤖 猜数字游戏帮助"),
         Module.Section(
@@ -1876,6 +1936,7 @@ async def guesshelp_command(msg: Message):
 
 @bot.command(name='骗子酒馆', prefixes=['/'])
 async def pzhelp_command(msg: Message):
+    """骗子酒馆帮助命令"""
     card = Card(
         Module.Header(f"骗子酒馆游戏帮助："),
         Module.Section(
@@ -1913,9 +1974,9 @@ async def pzhelp_command(msg: Message):
 
 @bot.command(name='help', prefixes=['!', '！'])
 async def allhelp_command(msg: Message):
+    """全局帮助命令"""
     user_id = msg.author.id
 
-    #全局帮助命令
     card = Card(
         Module.Header("🌈 帮助菜单"),
         Module.Section(
@@ -1926,6 +1987,7 @@ async def allhelp_command(msg: Message):
                 "• `/猜数字` - 查看猜数字相关命令\n"
                 "• `/hashhelp` - 查看哈希值计算相关命令\n"
                 "• `/骗子酒馆` - 查看骗子酒馆相关命令\n"
+                "• `/加入` - bot加入语言频道\n"
                 "• `/ping` - 网络连接测试与bot响应时间\n"
                 "• `/time` - 查看当前时间\n",
                 type=Types.Text.KMD
@@ -1977,7 +2039,7 @@ async def handle_all_messages(msg: Message):
         if command_match:
             command = command_match.group(1).lower()
         if content != "/help":
-            logger.info(f"📝 用户 {msg.author.username} 执行了 {command} 命令")
+            logger.info(f"📝 用户 {msg.author.username}({msg.author_id}) 执行了 {command} 命令")
 
 #处理错误消息
 async def send_error_message(msg: Message, error_text: str):
@@ -2005,7 +2067,7 @@ t.start()
 
 #在新线程中运行异步任务
 async def task():
-    await asyncio.sleep(1)
+    await asyncio.sleep(.1)
     logger.success("在新线程中运行异步任务完成")
 
 asyncio.run_coroutine_threadsafe(task(), new_loop)
@@ -2014,11 +2076,8 @@ asyncio.run_coroutine_threadsafe(task(), new_loop)
 主函数
 """
 async def main():
-    if not BOT_TOKEN:
-        logger.warning("❌ 错误: 请设置 KHL_BOT_TOKEN 环境变量")
-        logger.warning("💡 使用方法:")
-        logger.warning("  Windows: set KHL_BOT_TOKEN=你的机器人令牌")
-        logger.warning("  Linux/Mac: export KHL_BOT_TOKEN='你的机器人令牌'")
+    if not await verify_token():
+        logger.warning("Token验证失败，请检查配置")
         sys.exit(1)
 
     if not ADMIN_USER_ID_LIST:
@@ -2038,14 +2097,7 @@ async def main():
         logger.warning(f"❌ 启动机器人时出错: {e}")
         traceback.print_exc()
 
-"""
-协程进行
-"""
-"""loop = asyncio.get_event_loop()
-tasks = [loop.create_task(main()), loop.create_task(creat_ui())]
-loop.run_until_complete(asyncio.gather(*tasks))
-loop.close()
-"""
+
 
 if __name__ == '__main__':
     try:
@@ -2054,7 +2106,8 @@ if __name__ == '__main__':
         logger.info("🛑 机器人已手动停止")
         os._exit(1)
     except Exception as e:
-        logger.warning(f"❌ 启动机器人时出错: {e}")
+        import traceback
+        logger.critical(f"❌ 启动机器人时出错: {e}")
         traceback.print_exc()
         os._exit(1)
 

@@ -6,7 +6,7 @@ import binascii
 
 
 class HashCalculator:
-    "哈希值计算，多种算法和输出格式"
+    """哈希值计算，多种算法和输出格式"""
 
     #算法
     ALGORITHMS = {
@@ -31,7 +31,7 @@ class HashCalculator:
         self.encoding = 'utf-8'
 
     def parse_command(self, command: str) -> dict:
-        "解析命令（/hash value ALG alg_name OUT output HMAC key SEP sep COD encoding）"
+        """解析命令(/hash value ALG alg_name OUT output HMAC key SEP sep COD encoding)"""
 
         parts = command.split()
         if len(parts) < 2 or parts[0] != '/hash':
@@ -92,7 +92,7 @@ class HashCalculator:
         return params
     
     def calculate_hash(self, data: str, use_hmac: bool = False) -> str:
-        "计算哈希值"
+        """计算哈希值"""
 
         try:
             #根据编码处理数据
@@ -137,7 +137,7 @@ class HashCalculator:
             return f'计算错误: {str(e)}'
         
     def process_command(self, command: str) -> str:
-        "哈希计算"
+        """哈希计算"""
 
         #解析
         params = self.parse_command(command)

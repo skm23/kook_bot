@@ -1,10 +1,12 @@
 .env
 *.md
 *.log
-kook_mention_@.py
+.vscode
 text_kook_bot.py
 .python-version
 
 config1/
 .venv/
 __pycache__/
+
+func/gui_console.py

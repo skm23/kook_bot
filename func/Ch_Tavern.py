@@ -15,7 +15,7 @@ class Cheater_Tavern:
         return chamber
 
     def spin_chamber(self):
-        #旋转弹仓，随机选一个位
+        """旋转弹仓，随机选一个位"""
         return random.randint(0,5)
 
     def get_roulette_probability(self, channel_id, player_id):
@@ -26,7 +26,7 @@ class Cheater_Tavern:
         return roulette_state[key]
 
     def update_roulette_probability(self, channel_id, player_id):
-        #更新的概率
+        """更新的概率"""
         key = f"{channel_id}:{player_id}"
         if key in roulette_state:
             roulette_state[key] = max(1,roulette_state[key] - 1)   #概率增加

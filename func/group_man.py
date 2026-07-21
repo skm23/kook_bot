@@ -17,13 +17,16 @@ class GroupManager:
             self.participants.add(user_id)
             self.user_names[user_id] = username
 
-    def stop_collection(self):                 #结束统计
+    def stop_collection(self):                 
+        """结束统计"""
         self.is_collecting = False
 
-    def get_participant_count(self) -> int:    #获取参与者数量
+    def get_participant_count(self) -> int:    
+        """获取参与者数量"""
         return len(self.participants)
 
-    def get_participant_names(self) -> List[str]:              #获取所有参与者用户名
+    def get_participant_names(self) -> List[str]:              
+        """获取所有参与者用户名"""
         return [self.user_names[uid] for uid in self.participants]
 
     def generate_groups(self, group_count: int) -> List[List[str]]:     #随机分成指定数量的组
