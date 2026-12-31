@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""配置读取：整个项目唯一的配置入口。
+
+三条约束（也正是这次重构要解决的问题）：
+
+1. **路径不依赖工作目录。** 原来 ``load_dotenv('config1\\.env')``、
+   ``open('config\\setting.json')``、``logger.add('log\\kook_bot.log')`` 全是相对路径，
+   必须先在项目根目录 ``cd`` 再运行才读得到配置，换个目录启动就直接读空。
+   现在所有路径都从本文件位置推导（见 :data:`BASE_DIR`）。
+2. **只读一次、结果不可变。** 产物是 frozen 的 :class:`Settings`，功能模块之间
+   不再靠 ``import main`` 共享可变全局变量。
+3. **兼容历史目录。** 早期版本把密钥放在 ``config1/.env``、开关放在
+   ``config/setting.json``（目录错位）。现已统一到 ``config/``，``config1/``
+   只在被还原时才需要，作为兜底候选保留。同时存在时优先 ``config/``。
+"""
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, Iterable, Optional, Tuple
+
+# ---------------------------------------------------------------- 路径
+BASE_DIR = Path(__file__).resolve().parent.parent
+CONFIG_DIR = BASE_DIR / "config"
+LEGACY_CONFIG_DIR = BASE_DIR / "config1"
+LOG_DIR = BASE_DIR / "log"
+
+_ENV_CANDIDATES: Tuple[Path, ...] = (
+    CONFIG_DIR / ".env",
+    LEGACY_CONFIG_DIR / ".env",
+    BASE_DIR / ".env",
+)
+_SETTING_CANDIDATES: Tuple[Path, ...] = (
+    CONFIG_DIR / "setting.json",
+    LEGACY_CONFIG_DIR / "setting.json",
+)
+
+# ---------------------------------------------------------------- 默认值
+DEFAULT_WELCOME_CHANNEL = "7125355179539829"   # 原 main.py 里硬编码的欢迎频道
+DEFAULT_TTS_VOICE = "zh-CN-XiaoxiaoNeural"     # edge-tts 中文女声
+DEFAULT_TTS_RATE = "+0%"                       # "+8%" 略快，"-10%" 略慢
+DEFAULT_VOLUME = 80
+DEFAULT_CACHE_MB = 6.0
+_LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR")
+
+
+def _unquote(raw: str) -> str:
+    """去掉值两端的引号和行尾注释：``'abc'  # 注释`` -> ``abc``。"""
+    value = raw.strip()
+    if not value:
+        return ""
+    if value[0] in "'\"":
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end != -1:
+            return value[1:end].strip()
+    for marker in (" #", "\t#", "  #"):
+        pos = value.find(marker)
+        if pos != -1:
+            value = value[:pos]
+    return value.strip()
+
+
+def read_env_file(path: Path) -> Dict[str, str]:
+    """解析 ``KEY=VALUE`` 形式的 .env（支持引号、行尾注释、UTF-8 BOM）。
+
+    自己解析而不是依赖 python-dotenv：依赖更少，而且 ``dotenv`` 包版本差异
+    对"引号后面跟注释"的处理并不一致，这里的行为是确定的。
+    """
+    values: Dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return values
+
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, raw = line.partition("=")
+        key = key.strip()
+        if key:
+            values[key] = _unquote(raw)
+    return values
+
+
+def _first_existing(candidates: Iterable[Path]) -> Optional[Path]:
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def _as_flag(value, default: int = 1) -> bool:
+    try:
+        return int(value) == 1
+    except (TypeError, ValueError):
+        return default == 1
+
+
+def _as_int(value, default: int, low: Optional[int] = None, high: Optional[int] = None) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    if low is not None:
+        number = max(low, number)
+    if high is not None:
+        number = min(high, number)
+    return number
+
+
+def _as_float(value, default: float, low: float, high: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
+@dataclass(frozen=True)
+class VoiceSettings:
+    """语音播报相关配置（原 main1.py 顶部那一堆常量）。"""
+
+    enabled: bool = True
+    voice: str = DEFAULT_TTS_VOICE
+    rate: str = DEFAULT_TTS_RATE
+    volume: int = DEFAULT_VOLUME
+    min_volume: int = 0
+    max_volume: int = 100
+    volume_step: int = 5
+    # PCM 缓存上限：字节数才是真正的内存占用，条数只是辅助
+    cache_max_bytes: int = int(DEFAULT_CACHE_MB * 1024 * 1024)
+    cache_max_items: int = 32
+
+
+@dataclass(frozen=True)
+class Settings:
+    """整个项目的配置快照。"""
+
+    token: str = ""
+    admin_ids: Tuple[str, ...] = ()
+    use_admin_filter: bool = True
+    log_to_file: bool = True
+    log_level: str = "INFO"
+    welcome_channel_id: str = DEFAULT_WELCOME_CHANNEL
+    voice: VoiceSettings = field(default_factory=VoiceSettings)
+    env_file: str = ""
+    setting_file: str = ""
+    notes: Tuple[str, ...] = ()
+
+
+def load_settings() -> Settings:
+    """读 .env + setting.json + 环境变量，返回不可变配置。"""
+    notes: list[str] = []
+
+    env_path = _first_existing(_ENV_CANDIDATES)
+    raw_env: Dict[str, str] = read_env_file(env_path) if env_path else {}
+    if env_path is None:
+        notes.append("没有找到 .env 文件，只使用系统环境变量")
+    elif env_path.parent == LEGACY_CONFIG_DIR:
+        notes.append(f"密钥读取自历史目录 {env_path.name}（{LEGACY_CONFIG_DIR.name}/），建议合并到 config/.env")
+
+    setting_path = _first_existing(_SETTING_CANDIDATES)
+    raw_setting: Dict[str, object] = {}
+    if setting_path is not None:
+        try:
+            loaded = json.loads(setting_path.read_text(encoding="utf-8-sig"))
+            if isinstance(loaded, dict):
+                raw_setting = loaded
+        except Exception as exc:  # 配置坏了不应该让机器人起不来
+            notes.append(f"setting.json 解析失败（{exc}），使用默认开关")
+
+    def pick(key: str, default: str = "") -> str:
+        """环境变量优先，其次 .env，最后默认值。"""
+        value = os.environ.get(key)
+        if value is None or not value.strip():
+            value = raw_env.get(key, default)
+        return (value or "").strip()
+
+    token = pick("BOT_TOKEN")
+    admin_ids = tuple(uid for uid in (x.strip() for x in pick("ADMIN_USER_IDS").split(",")) if uid)
+    log_level = pick("LOG_LEVEL", "INFO").upper()
+    if log_level not in _LOG_LEVELS:
+        log_level = "INFO"
+
+    voice = VoiceSettings(
+        enabled=_as_flag(pick("VOICE_ENABLED", "1")),
+        voice=pick("VOICE_TTS_VOICE", DEFAULT_TTS_VOICE),
+        rate=pick("VOICE_TTS_RATE", DEFAULT_TTS_RATE),
+        volume=_as_int(pick("VOICE_VOLUME", str(DEFAULT_VOLUME)), DEFAULT_VOLUME, 0, 100),
+        cache_max_bytes=int(_as_float(pick("VOICE_CACHE_MB", str(DEFAULT_CACHE_MB)), DEFAULT_CACHE_MB, 1.0, 64.0) * 1024 * 1024),
+        cache_max_items=_as_int(pick("VOICE_CACHE_ITEMS", "32"), 32, 4, 200),
+    )
+
+    if not token:
+        notes.append("没有配置 BOT_TOKEN")
+    if not admin_ids:
+        notes.append("没有配置 ADMIN_USER_IDS，管理员命令（/stop、/restart）将不可用")
+
+    return Settings(
+        token=token,
+        admin_ids=admin_ids,
+        use_admin_filter=_as_flag(raw_setting.get("use_admin_user_ids", 1)),
+        log_to_file=_as_flag(raw_setting.get("loguru_create", 1)),
+        log_level=log_level,
+        welcome_channel_id=pick("WELCOME_CHANNEL_ID", DEFAULT_WELCOME_CHANNEL),
+        voice=voice,
+        env_file=str(env_path) if env_path else "",
+        setting_file=str(setting_path) if setting_path else "",
+        notes=tuple(notes),
+    )

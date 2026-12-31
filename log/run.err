@@ -1,0 +1,7 @@
+2026-12-31 20:54:04 | INFO    | features.voice:setup:81 | [voice] 语音播报就绪（音色 zh-CN-XiaoxiaoNeural，音量 80%）
+2026-12-31 20:54:04 | INFO    | __main__:build_context:53 | 已装配 9/9 个功能：guess, group, tavern, hashtool, net, greeting, admin, help, voice
+2026-12-31 20:54:04 | SUCCESS | __main__:verify_token:27 | Token 有效，机器人身份：Kobe001（id=1026571641）
+2026-12-31 20:54:04 | INFO    | __main__:verify_token:35 | 机器人所在服务器：3 个
+2026-12-31 20:54:04 | SUCCESS | __main__:run:65 | 🎉 启动机器人，正在连接 KOOK 网关...
+2026-12-31 20:54:04 | INFO    | apscheduler.schedulers.base:start:214 | Scheduler started
+2026-12-31 20:54:05 | INFO    | khl.receiver:_connect_gateway_and_handle_msg:93 | [ init ] launched
