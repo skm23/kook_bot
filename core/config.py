@@ -1,18 +1,4 @@
 # -*- coding: utf-8 -*-
-"""配置读取：整个项目唯一的配置入口。
-
-三条约束（也正是这次重构要解决的问题）：
-
-1. **路径不依赖工作目录。** 原来 ``load_dotenv('config1\\.env')``、
-   ``open('config\\setting.json')``、``logger.add('log\\kook_bot.log')`` 全是相对路径，
-   必须先在项目根目录 ``cd`` 再运行才读得到配置，换个目录启动就直接读空。
-   现在所有路径都从本文件位置推导（见 :data:`BASE_DIR`）。
-2. **只读一次、结果不可变。** 产物是 frozen 的 :class:`Settings`，功能模块之间
-   不再靠 ``import main`` 共享可变全局变量。
-3. **兼容历史目录。** 早期版本把密钥放在 ``config1/.env``、开关放在
-   ``config/setting.json``（目录错位）。现已统一到 ``config/``，``config1/``
-   只在被还原时才需要，作为兜底候选保留。同时存在时优先 ``config/``。
-"""
 import json
 import os
 from dataclasses import dataclass, field
@@ -127,8 +113,12 @@ class VoiceSettings:
     """语音播报相关配置（原 main1.py 顶部那一堆常量）。"""
 
     enabled: bool = True
+    # 合成后端：edge = edge-tts 在线（音质好，每句 1~2 秒）；local = Windows SAPI（<0.1 秒，音色机械）
+    tts_engine: str = "edge"
     voice: str = DEFAULT_TTS_VOICE
     rate: str = DEFAULT_TTS_RATE
+    local_voice: str = ""      # 本地音色关键字（如 Huihui / Kangkang），空 = 自动挑中文
+    local_rate: int = 0        # SAPI 语速 -10~10
     volume: int = DEFAULT_VOLUME
     min_volume: int = 0
     max_volume: int = 100
@@ -212,8 +202,11 @@ def load_settings() -> Settings:
 
     voice = VoiceSettings(
         enabled=_as_flag(pick("VOICE_ENABLED", "1")),
+        tts_engine=(pick("VOICE_TTS_ENGINE", "edge") or "edge").lower(),
         voice=pick("VOICE_TTS_VOICE", DEFAULT_TTS_VOICE),
         rate=pick("VOICE_TTS_RATE", DEFAULT_TTS_RATE),
+        local_voice=pick("VOICE_LOCAL_VOICE"),
+        local_rate=_as_int(pick("VOICE_LOCAL_RATE", "0"), 0, -10, 10),
         volume=_as_int(pick("VOICE_VOLUME", str(DEFAULT_VOLUME)), DEFAULT_VOLUME, 0, 100),
         cache_max_bytes=int(_as_float(pick("VOICE_CACHE_MB", str(DEFAULT_CACHE_MB)), DEFAULT_CACHE_MB, 1.0, 64.0) * 1024 * 1024),
         cache_max_items=_as_int(pick("VOICE_CACHE_ITEMS", "32"), 32, 4, 200),
@@ -233,6 +226,10 @@ def load_settings() -> Settings:
         notes.append("没有配置 ADMIN_USER_IDS，管理员命令（/stop、/restart）将不可用")
     if web.enabled and not web.loopback and not web.token:
         notes.append(f"WEB_HOST={web.host} 但没有配置 WEB_TOKEN，网页控制台将拒绝启动")
+    if voice.tts_engine not in ("edge", "local"):
+        notes.append(f"VOICE_TTS_ENGINE={voice.tts_engine} 不认识（只支持 edge / local），按 edge 处理")
+    if voice.tts_engine == "local" and os.name != "nt":
+        notes.append("VOICE_TTS_ENGINE=local 依赖 Windows SAPI，当前系统不支持")
 
     return Settings(
         token=token,

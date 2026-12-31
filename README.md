@@ -51,7 +51,8 @@ kook_bot/
 │       ├── __init__.py     # /log /unlog /vol + 三个事件
 │       ├── api.py          # 复用 khl 的 HTTP 会话调 KOOK 接口
 │       ├── audio.py        # PCM 常量 / 静音块 / 音量缩放 / LRU 缓存
-│       ├── tts.py          # edge-tts 合成 + ffmpeg 解码
+│       ├── tts.py          # 合成后端路由（edge / local）+ ffmpeg 解码
+│       ├── local_tts.py    # 本地 Windows SAPI 合成（单线程 COM，复用对象）
 │       ├── stream.py       # 常驻 ffmpeg RTP 推流
 │       ├── panel.py        # 音量面板卡片 JSON
 │       └── session.py      # 一次语音监听的状态机
@@ -65,6 +66,7 @@ kook_bot/
 ├── tools/dispatch_test.py  # 离线投递测试：假消息 → 命令 → 回复，不联网
 ├── tools/webconsole_probe.py # 离线自检网页控制台：假 bot 打全部接口
 ├── tools/live_probe.py     # 联网自检：真的连网关，自发命令看能不能回
+├── tools/tts_bench.py      # 量 edge / local 两种合成的出声延迟，并能列本机音色
 └── _legacy_backup/         # 重构前的 main.py、func 模块与旧 config1/ 备份
 ```
 
@@ -177,8 +179,40 @@ kook_bot/
 - 语音频道聊天栏会出现音量面板，点按钮或 `/vol 60` 调整（音量在 Python 侧缩放 PCM，改它不用重启推流）；
 - `/unlog`：主动退出。
 
-链路：`edge-tts` 合成 mp3（全程内存）→ `ffmpeg` 解码成 48k 立体声 PCM → 常驻 `ffmpeg`
-按 Opus/RTP 推流。依赖系统 `ffmpeg` + `pip install edge-tts`，缺了会在执行 `/log` 时明确提示。
+链路：合成器（`edge-tts` 在线 或 Windows `SAPI` 本地）→ `ffmpeg` 解码成 48k 立体声 PCM →
+常驻 `ffmpeg` 按 Opus/RTP 推流。在线方案依赖系统 `ffmpeg` + `pip install edge-tts`，
+本地方案依赖 `pip install comtypes`；缺了会在执行 `/log` 时明确提示。
+
+### 换成 Windows 本地语音（出声从 1.5 秒降到 0.2 秒）
+
+在线合成每句都要连微软的语音服务，实测首包 1.6~2.8 秒；人进频道到听见声音的等待
+基本就是这一段。改成 Windows 自带的 SAPI 后是进程内合成，实测 0.17~0.18 秒（约 12 倍），
+代价是音色是老的 "Microsoft Huihui Desktop"，明显更机械。
+
+```env
+VOICE_TTS_ENGINE=local        # edge（默认，音质好）/ local（本机，快）
+VOICE_LOCAL_VOICE=            # 留空 = 自动挑中文音色；也可写 Huihui / Kangkang / Yaoyao
+VOICE_LOCAL_RATE=0            # SAPI 语速，-10 ~ 10（0 是正常）
+```
+
+```powershell
+pip install comtypes                          # 本地合成唯一的额外依赖
+.venv\Scripts\python.exe tools\tts_bench.py --voices              # 看本机有哪些音色
+.venv\Scripts\python.exe tools\tts_bench.py --engine local        # 量出声延迟
+.venv\Scripts\python.exe tools\tts_bench.py --engine edge         # 想对比就再跑一次 online
+```
+
+音色只列出一两个 .NET 自带的（Huihui / Zira）时，可以在
+**设置 → 时间和语言 → 语音 → 添加语音** 装更多中文包（如 Kangkang / Yaoyao）。
+
+几个实现要点（改这块前值得知道）：
+
+- SAPI 是 COM 对象，**只在一条固定线程里创建和调用**（`ThreadPoolExecutor(max_workers=1)`），
+  跨线程调用会 `RPC_E_WRONG_THREAD` 或者安静地不出声；
+- 输出是 SAPI 默认的 22 kHz / 单声道 WAV，往下仍交给同一个 `ffmpeg` 转 48k 立体声，
+  所以缓存、音量缩放、RTP 推流都不用改；
+- 合成失败会走 `TtsError`，`/log` 时会回卡片提示，不会静默卡住；
+- 两种后端共用同一份 PCM 缓存，切回去时已缓存的句子仍然零延迟。
 
 **和原 `main1.py` 的关键差异**：不再自建 WebSocket。原来那套自己连 WS 收事件的做法，
 如果直接塞进 kook_bot，会出现同一个 bot token 挂两条 WS —— KOOK 网关不做分片，
@@ -234,8 +268,11 @@ WELCOME_CHANNEL_ID=      # 新成员欢迎频道，留空则不启用
 LOG_LEVEL=INFO           # 控制台日志级别，排查问题时设 DEBUG
 # 语音（都可省略，下面是默认值）
 VOICE_ENABLED=1
-VOICE_TTS_VOICE=zh-CN-XiaoxiaoNeural   # 也可换 zh-CN-YunxiNeural 等
+VOICE_TTS_ENGINE=edge                  # edge=在线（音质好，每句 1.5~2 秒）/ local=本机 SAPI（约 0.2 秒）
+VOICE_TTS_VOICE=zh-CN-XiaoxiaoNeural   # edge 的音色，也可换 zh-CN-YunxiNeural 等
 VOICE_TTS_RATE=+0%                     # +8% 略快，-10% 略慢
+VOICE_LOCAL_VOICE=                     # 本地音色关键字，留空=自动挑中文
+VOICE_LOCAL_RATE=0                     # 本地语速 -10 ~ 10
 VOICE_VOLUME=80
 VOICE_CACHE_MB=6                       # PCM 缓存上限（硬上限）
 VOICE_CACHE_ITEMS=32

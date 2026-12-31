@@ -1,18 +1,4 @@
 # -*- coding: utf-8 -*-
-"""常驻的 RTP 推流进程（一次语音连接对应一个实例）。
-
-对应原 ``main1.py`` 的 ``start_stream`` / ``stop_stream`` / ``_drain_stderr``。
-
-为什么必须常驻而不是每句起一个 ffmpeg：
-RTP 的 SSRC 和序列号要连续，每句新建进程都会让对端重新缓冲，听起来就是"每句开头卡一下"。
-所以 join 时启动一次，之后只往 stdin 喂 PCM，leave 时销毁。
-
-相对原实现修复的泄漏点：
-* 原来每次 ``start_stream`` 都 ``create_task(_drain_stderr(proc))`` 且从不取消，
-  反复进出频道会攒下一堆读旧进程 stderr 的任务；
-* 原来 ``stop_stream`` 只 ``kill()`` 不 ``await wait()``，Windows 上会留下未回收的子进程；
-  现在取消 stderr 任务 → 关 stdin → kill → wait，完整回收句柄和进程。
-"""
 import asyncio
 from typing import Optional
 

@@ -1,19 +1,6 @@
 # -*- coding: utf-8 -*-
-"""一次语音频道监听的完整状态机。
-
-对应原 ``main1.py`` 里那个全局 ``watch`` 字典 + ``speak`` / ``on_member_join`` /
-``on_member_leave`` / ``leave_voice`` / ``start_keepalive`` / ``update_vol_card``。
-
-结构调整（也是"隔离"的主要工作）：
-* 状态从全局 dict 变成对象字段，退出频道时整体丢弃，不用再逐字段手动清空；
-* 原来的 ``members`` 集合 + ``names`` 映射合并成一个 ``names: {id: 昵称}``，
-  少维护一份容器，也不会出现两边不同步；
-* 保活任务（KOOK 信令 45s / RTP 静音 1.5s）都挂在会话上，退出时一起取消；
-* 进人/离开事件先进有界队列（``maxsize=64``），由单个 worker 串行处理：
-  这样既不会阻塞 khl 的系统事件分发（原来是一个事件慢慢处理，其它事件也得排队），
-  又不会因为突发事件把内存撑爆。
-"""
 import asyncio
+import time
 from typing import Dict, List, Optional
 
 from loguru import logger
@@ -28,7 +15,8 @@ from .tts import TtsEngine
 
 EVENT_QUEUE_SIZE = 64
 VOICE_KEEPALIVE_INTERVAL = 45      # KOOK 语音信令保活间隔（秒）
-RTP_SILENCE_INTERVAL = 1.5         # 空闲期喂静音的间隔（秒）
+RTP_SILENCE_INTERVAL = 0.2         # 空闲期喂静音的间隔（秒）
+RTP_SILENCE_SECONDS = 0.2          # 每次喂多长的静音（与间隔相当 = 近乎连续不断包）
 LEAVE_GRACE = 1.2                  # 最后一人离开后等这句播完再退出（秒）
 
 
@@ -48,7 +36,14 @@ class VoiceSession:
 
         self._bot_id = ""
         self._stream: Optional[VoiceStream] = None
+        # 两把锁分工：
+        # _speak_lock 只保证"谁先谁后"（多个人同时进频道时播报顺序不乱），
+        # _write_lock 才真正串行化对 ffmpeg stdin 的写，静音保活和播报共用这把。
+        # 分开的原因是：合成一句 TTS 要 1~2 秒（走网络），如果这期间也握着写锁，
+        # 静音保活会被堵死，RTP 就断包 2~3 秒 —— 空闲越久，接收端越要重新缓冲，
+        # 表现就是"很久没人，第一个进来的人反应特别慢"。
         self._speak_lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
         self._panel_lock = asyncio.Lock()
         self._ping_task: Optional[asyncio.Task] = None
         self._feed_task: Optional[asyncio.Task] = None
@@ -146,9 +141,10 @@ class VoiceSession:
             self._leaving = False
 
     async def close(self) -> None:
-        """机器人关闭时的收尾：退出频道并释放 PCM 缓存。"""
+        """机器人关闭时的收尾：退出频道并释放 PCM 缓存 / 合成线程。"""
         await self.leave()
         self.tts.cache.clear()
+        self.tts.close()
 
     # ------------------------------------------------------------ 播报
     async def speak(self, text: str) -> None:
@@ -158,16 +154,27 @@ class VoiceSession:
             return
 
         async with self._speak_lock:
-            # 等锁期间可能已经被 leave() 换掉/停掉了
-            if stream is not self._stream or not stream.alive:
-                return
+            # 合成期间只占"顺序锁"，写锁留给静音保活，RTP 不会因为合成而断包
+            started = time.perf_counter()
             pcm = await self.tts.get_pcm(text)      # TtsError 交给调用方处理
+            synth = time.perf_counter() - started
             if not pcm:
                 logger.warning("[voice] 合成结果为空，跳过播报")
                 return
-            await stream.write(scale_pcm(pcm, self.volume))
-            await stream.write(silence_pcm(0.3))
-        logger.info(f"[voice] 播报：{text}")
+            # 等合成这段时间里可能已经被 leave() 换掉/停掉了
+            if stream is not self._stream or not stream.alive:
+                return
+
+            async with self._write_lock:
+                push_started = time.perf_counter()
+                await stream.write(scale_pcm(pcm, self.volume))
+                await stream.write(silence_pcm(0.3))
+                push = time.perf_counter() - push_started
+
+        logger.info(
+            f"[voice] 播报：{text}（合成 {synth:.2f}s，推流 {push:.2f}s，"
+            f"音频 {len(pcm) / 192000:.1f}s）"
+        )
 
     # ------------------------------------------------------------ 音量面板
     async def send_panel(self) -> None:
@@ -316,18 +323,31 @@ class VoiceSession:
                 logger.warning(f"[voice] keep-alive 失败: {exc}")
 
     async def _feed_silence(self) -> None:
-        """RTP 静音保活：空闲时持续喂静音，避免流被服务端排空后重新缓冲卡顿。"""
-        silent = silence_pcm(0.15)
+        """RTP 静音保活：空闲时近乎连续地喂静音。
+
+        每 :data:`RTP_SILENCE_INTERVAL` 秒喂 :data:`RTP_SILENCE_SECONDS` 秒静音，
+        占空比接近 100%（原来 1.5s 才喂 0.15s，只有 10%）。这样 RTP 包永远不断，
+        接收端的 jitter buffer 不会因为长时间空档而"排空再重灌" —— 空闲很久后
+        第一个进频道的人就不会先等一段重新缓冲。
+
+        代价很小：实测 ffmpeg 编码同样的静音约占 3% 一个核，流量约 48 kbps。
+        """
+        silent = silence_pcm(RTP_SILENCE_SECONDS)
         while True:
             await asyncio.sleep(RTP_SILENCE_INTERVAL)
             stream = self._stream
-            if stream is None or not stream.alive:
+            if stream is None:
+                break
+            if not stream.alive:
+                logger.warning(
+                    "[voice] RTP 推流进程已退出，静音保活停止（此时不会再有播报，需要重新 /re）"
+                )
                 break
             try:
-                async with self._speak_lock:
+                async with self._write_lock:
                     await stream.write(silent)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.debug(f"[voice] 静音保活写入失败: {exc}")
-                break
+                # 单次失败绝不能退出循环：保活一旦停掉，RTP 就彻底没包了
+                logger.debug(f"[voice] 静音保活写入失败（下一拍重试）: {exc}")

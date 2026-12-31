@@ -1,10 +1,4 @@
 # -*- coding: utf-8 -*-
-"""音量面板卡片（KOOK 原始卡片 JSON）。
-
-对应原 ``main1.py`` 的 ``vol_bar`` / ``build_vol_card``。
-用原始 JSON 而不是 khl 的 card 模块，是因为按钮要 ``click: return-val`` 携带命令文本
-（``/vol +5``），khl 的高层封装没有直接暴露这个字段。
-"""
 import json
 
 CARD_THEME = "secondary"

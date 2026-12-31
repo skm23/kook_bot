@@ -1,17 +1,4 @@
 # -*- coding: utf-8 -*-
-"""进程级公共操作：重启自己、测内存、算运行时长。
-
-以前这些只散落在两处：
-
-* "拉起一个自己的新进程然后退出" 写在 ``features/admin.py`` 的 ``_spawn_self``；
-* "当前进程占多少内存" 写在 ``tools/selftest.py`` 里一段 ctypes。
-
-网页控制台要用同样的两件事，如果照抄一遍就是第三份拷贝，所以收进 core。
-这里只做与具体功能无关的进程操作，不 import 任何 ``features``。
-
-注意 ``spawn_self()`` 之后**必须**由调用方 ``os._exit()``：
-两个进程同时在线 = 同一个 token 挂两条网关，事件会被随机分走。
-"""
 import ctypes
 import os
 import subprocess

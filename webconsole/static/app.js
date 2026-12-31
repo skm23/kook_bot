@@ -182,7 +182,8 @@ function renderStatus(data) {
   el('cfgAuth').textContent = config.auth ? '已开启（WEB_TOKEN）' : '未开启（仅本机）';
   el('cfgLevel').textContent = config.log_level || '—';
   el('cfgAdmin').textContent = String(config.admin_count ?? '—') + ' 人';
-  el('cfgVoice').textContent = config.tts_voice || '—';
+  el('cfgVoice').textContent = (config.tts_engine === 'local' ? '本地 SAPI · ' : 'edge-tts · ')
+    + (config.tts_voice || '—');
   el('cfgStarted').textContent = (data.activity && data.activity.console_started_at) || '—';
 }
 

@@ -68,13 +68,15 @@ def main() -> int:
     print(f"  ADMIN_IDS  : {settings.admin_ids or '无'}")
     print(f"  欢迎频道    : {settings.welcome_channel_id or '（不启用欢迎）'}")
     voice = settings.voice
-    print(f"  语音配置    : enabled={voice.enabled} voice={voice.voice} vol={voice.volume}% "
-          f"cache={voice.cache_max_bytes / 1024 / 1024:.1f}MB/{voice.cache_max_items}条")
+    print(f"  语音配置    : enabled={voice.enabled} engine={voice.tts_engine} voice={voice.voice} "
+          f"vol={voice.volume}% cache={voice.cache_max_bytes / 1024 / 1024:.1f}MB/{voice.cache_max_items}条")
+    if voice.tts_engine == "local":
+        print(f"  本地音色    : {voice.local_voice or '自动挑中文'} 语速={voice.local_rate:+d}")
     for note in settings.notes:
         print(f"  ! {note}")
 
     print("\n== 语音依赖 ==")
-    ok, hint = dependency_status()
+    ok, hint = dependency_status(voice.tts_engine)
     print(f"  ffmpeg    : {ffmpeg_path() or '未找到'}")
     print(f"  可用状态   : {'OK' if ok else hint}")
 

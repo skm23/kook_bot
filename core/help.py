@@ -1,10 +1,4 @@
 # -*- coding: utf-8 -*-
-"""帮助中心。
-
-原 ``!help`` 命令把所有功能的手册硬写在 main.py 里，加一个功能就要回来改这段文案，
-属于典型的"没隔离"。现在每个功能在 setup 时通过 ``ctx.help.add(...)`` 登记自己的条目，
-``features/help.py`` 只负责渲染。
-"""
 from typing import List, Sequence, Tuple
 
 

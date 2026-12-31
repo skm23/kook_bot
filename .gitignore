@@ -1,8 +1,8 @@
 .env
+*.log
 .vscode
 .python-version
 
-log/
-!log/.gitkeep
 _legacy_backup/
 __pycache__/
+log/

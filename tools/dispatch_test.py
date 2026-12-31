@@ -97,7 +97,7 @@ async def main() -> int:
         "/time",
         "/猜 50",
         "/hash hello",
-        "/log",
+        "/re",
         "/vol",
         "/骗子酒馆",
     ]

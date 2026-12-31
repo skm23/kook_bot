@@ -1,27 +1,4 @@
 # -*- coding: utf-8 -*-
-"""语音频道播报（原 ``main1.py`` 的完整功能，融入 kook_bot）。
-
-功能与原来一致：
-* ``/log``：机器人加入发命令者当前所在的语音频道；
-* 有人进频道 → 语音念昵称；有人离开 → 也念；
-* 频道里没人了 → 自动退出；
-* 语音频道聊天栏里有音量面板，按钮或 ``/vol 60`` 都能调；
-* ``/unlog`` 主动退出。
-
-**最大的结构改动：不再自建 WebSocket。**
-原 ``main1.py`` 自己连了一条 KOOK WS 收事件。直接搬进 kook_bot 会出现"同一个 bot token
-挂两条 WS"——KOOK 网关不做分片，同一事件可能只推到其中一条，表现为时不时收不到进出频道
-通知。所以这里改成复用 khl 的事件总线：
-
-===========  =========================================
-原 WS 事件     现在的来源
-===========  =========================================
-文字命令        ``@bot.command``
-joined_channel ``@bot.on_event(EventTypes.JOINED_CHANNEL)``
-exited_channel ``@bot.on_event(EventTypes.EXITED_CHANNEL)``
-message_btn_click ``@bot.on_event(EventTypes.MESSAGE_BTN_CLICK)``
-===========  =========================================
-"""
 from typing import Optional
 
 from khl import EventTypes, Message, PublicMessage
@@ -37,8 +14,8 @@ from .tts import TtsEngine, dependency_status
 
 # 卡片底部按钮：点一下等于发对应命令（具体路由见 core/buttons.py）
 BUTTONS = (
-    ("🔊 加入语音", "/log"),
-    ("🔇 退出语音", "/unlog"),
+    ("🔊 加入语音", "/re"),
+    ("🔇 退出语音", "/unre"),
     ("🎚️ 音量", "/vol"),
 )
 
@@ -72,17 +49,27 @@ def setup(ctx) -> None:
 
     bot = ctx.bot
     api = VoiceApi(bot)
-    tts = TtsEngine(PcmCache(cfg.cache_max_bytes, cfg.cache_max_items), cfg.voice, cfg.rate)
+    tts = TtsEngine(
+        PcmCache(cfg.cache_max_bytes, cfg.cache_max_items),
+        cfg.voice,
+        cfg.rate,
+        engine=cfg.tts_engine,
+        local_voice=cfg.local_voice,
+        local_rate=cfg.local_rate,
+    )
     session = VoiceSession(api, tts, cfg)
     _SESSION = session
     # 登记给外部组件（网页控制台）用：它按名字取会话，不需要 import 本模块
     ctx.services["voice"] = session
 
-    ready, hint = dependency_status()
+    ready, hint = dependency_status(cfg.tts_engine)
     if ready:
-        logger.info(f"[voice] 语音播报就绪（音色 {cfg.voice}，音量 {cfg.volume}%）")
+        if cfg.tts_engine == "local":
+            logger.info(f"[voice] 语音播报就绪（本地 SAPI 合成，音量 {cfg.volume}%）")
+        else:
+            logger.info(f"[voice] 语音播报就绪（音色 {cfg.voice}，音量 {cfg.volume}%）")
     else:
-        logger.warning(f"[voice] {hint} —— 命令仍可注册，执行 /log 时会提示缺失项")
+        logger.warning(f"[voice] {hint} —— 命令仍可注册，执行 /re 时会提示缺失项")
 
     async def _apply_volume(arg: str) -> Optional[int]:
         """``60`` / ``+5`` / ``-5`` → 设置后的音量；非法返回 None。"""
@@ -95,8 +82,8 @@ def setup(ctx) -> None:
         return await session.set_volume(target)
 
     # ---------------------------------------------------------- 命令
-    @bot.command(name="log", prefixes=["/"], aliases=["加入"], desc="机器人进入你的语音频道并播报进出")
-    @guarded("处理 /log 命令时出错", "加入语音频道时出现错误")
+    @bot.command(name="re", prefixes=["/"], desc="机器人进入你的语音频道并播报进出")
+    @guarded("处理 /re 命令时出错", "加入语音频道时出现错误")
     async def cmd_log(msg: Message, *args):
         if not isinstance(msg, PublicMessage):
             await _say(msg, section_card("❌ **只能在服务器的文字频道里使用该命令。**", Theme.DANGER))
@@ -111,10 +98,10 @@ def setup(ctx) -> None:
         channel = await api.user_voice_channel(guild_id, msg.author_id)
         if not channel:
             await _say(msg, section_card(
-                "❌ **你当前不在任何语音频道**\n请先进入一个语音频道，再发 `/log`。", Theme.DANGER))
+                "❌ **你当前不在任何语音频道**\n请先进入一个语音频道，再发 `/re`。", Theme.DANGER))
             return
 
-        ok, hint = dependency_status()
+        ok, hint = dependency_status(cfg.tts_engine)
         if not ok:
             await _say(msg, section_card(
                 f"⚠️ **语音播报依赖未就绪**\n{hint}", Theme.WARNING))
@@ -140,7 +127,7 @@ def setup(ctx) -> None:
         await session.send_panel()
         await session.speak("已进入语音频道。")
 
-    @bot.command(name="unlog", prefixes=["/"], desc="机器人退出语音频道")
+    @bot.command(name="unre", prefixes=["/"], desc="机器人退出语音频道")
     @guarded("处理 /unlog 命令时出错", "退出语音频道时出现错误")
     async def cmd_unlog(msg: Message, *args):
         if session.active:
@@ -213,8 +200,8 @@ def setup(ctx) -> None:
 
     # ---------------------------------------------------------- 帮助
     ctx.help.add("语音播报", [
-        "• `/log`（或 `/加入`） - 机器人进入你所在的语音频道，进人/离开会语音播报",
-        "• `/unlog` - 让机器人退出语音频道",
+        "• `/re`（或 `/加入`） - 机器人进入你所在的语音频道，进人/离开会语音播报",
+        "• `/unre` - 让机器人退出语音频道",
         "• `/vol` - 音量面板；`/vol 60`、`/vol +5`、`/vol -5`",
     ])
 

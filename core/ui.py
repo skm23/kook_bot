@@ -1,10 +1,4 @@
 # -*- coding: utf-8 -*-
-"""卡片/消息构造与统一的错误回复。
-
-原来这套 ``Card(Module.Section(Element.Text(..., type=KMD)))`` 在每个命令里各抄一遍
-（main.py 里有 40+ 处），错误处理也写了两份 ``send_error_message``（后者覆盖前者）。
-集中到这里之后，功能模块只描述"要说什么"，不再重复卡片样板。
-"""
 import functools
 import math
 from typing import Any, Iterable, List, Optional, Tuple, Union

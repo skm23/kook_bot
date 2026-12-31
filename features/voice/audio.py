@@ -1,15 +1,4 @@
 # -*- coding: utf-8 -*-
-"""音频基础：PCM 常量、静音块、音量缩放、PCM 缓存。
-
-参数来自原 ``main1.py``：48kHz / 立体声 / 16bit 小端，这是 KOOK RTP 语音通道的要求。
-
-内存上的三处改动（对应 ``main1.py`` 的原始实现）：
-1. **缓存按字节数封顶**。原来 ``PCM_CACHE`` 只限"30 条"，但一条 1.5 秒的句子就有
-   288 KB，30 条能顶到 8~9 MB，长句多的话更高。现在同时限条数和总字节（默认 6 MB）。
-2. **静音块复用**。原来每次播报都 ``b"\\x00" * n`` 现分配一次 57 KB，现在按毫秒缓存。
-3. **LRU 用 OrderedDict 而不是 list**，命中时 ``move_to_end`` 是 O(1)，
-   原来用 ``list.remove`` 是 O(n) 且从 list 里删元素不释放底层列表容量。
-"""
 from array import array
 from collections import OrderedDict
 from typing import Dict, Optional

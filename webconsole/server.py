@@ -217,6 +217,16 @@ class ConsoleServer:
             "version": "1.0",
         })
 
+    def _tts_label(self) -> str:
+        """控制台"语音音色"一栏显示什么：在线给 edge 音色，本地给 SAPI 音色。"""
+        cfg = self.ctx.settings.voice
+        if cfg.tts_engine == "local":
+            voice = self._voice()
+            if voice is not None and voice.tts.local is not None and voice.tts.local.voice_desc:
+                return voice.tts.local.voice_desc
+            return cfg.local_voice or "Windows 中文音色（自动）"
+        return cfg.voice
+
     async def api_status(self, request: web.Request) -> web.Response:
         guilds = await self._fetch_guilds()
         commands = sorted(iter(self.bot.command))
@@ -260,7 +270,8 @@ class ConsoleServer:
                 "auth": bool(self.cfg.token),
                 "log_level": self.ctx.settings.log_level,
                 "admin_count": len(self.ctx.settings.admin_ids),
-                "tts_voice": self.ctx.settings.voice.voice,
+                "tts_engine": self.ctx.settings.voice.tts_engine,
+                "tts_voice": self._tts_label(),
                 "voice_enabled": self.ctx.settings.voice.enabled,
             },
             "activity": {

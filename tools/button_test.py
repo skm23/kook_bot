@@ -102,7 +102,7 @@ async def main() -> int:
         print("❌ 没有注册按钮事件处理器")
         return 1
 
-    # 先确认"按钮事件 → 合成消息"这条链路没丢字段（/log 依赖 guild_id）
+    # 先确认"按钮事件 → 合成消息"这条链路没丢字段（/re 依赖 guild_id）
     from core.buttons import _event_to_message
     probe = await _event_to_message(bot, make_click("/ping"), "/ping")
     shape_ok = bool(
@@ -115,7 +115,7 @@ async def main() -> int:
           f"guild={(getattr(getattr(probe.ctx, 'guild', None), 'id', '') if probe else '')} "
           f"author={getattr(probe, 'author_id', '')} channel={getattr(getattr(probe, 'ctx', None), 'channel', None) and probe.ctx.channel.id}")
     if not shape_ok:
-        print("   ❌ guild_id 等字段没还原出来，/log 会误报“只能在服务器的文字频道里使用该命令”")
+        print("   ❌ guild_id 等字段没还原出来，/re 会误报“只能在服务器的文字频道里使用该命令”")
 
     # (按钮值, 期望可见性)：True=全频道可见，False=仅点击者可见，None=不应有任何回复
     cases = [

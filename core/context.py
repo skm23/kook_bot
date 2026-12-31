@@ -1,10 +1,4 @@
 # -*- coding: utf-8 -*-
-"""功能模块拿到的依赖包（跨模块唯一接口）。
-
-约定：``features/`` 下的模块只允许 import ``core`` 和标准库，
-不允许 import 其它 ``features`` 模块；需要共享的东西一律通过本 Context 传递。
-这样删掉/替换任何一个功能模块都不会牵连别的模块。
-"""
 from dataclasses import dataclass, field
 from typing import Any, Dict
 

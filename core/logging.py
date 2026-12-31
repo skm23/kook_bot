@@ -1,14 +1,4 @@
 # -*- coding: utf-8 -*-
-"""日志初始化。
-
-原来是在 main.py 里内联做的两件事，现在收敛到这里：
-* 控制台切 UTF-8：Windows 默认 GBK 代码页下中文日志会花屏/乱码；
-* 文件日志带轮转：原来是 ``logger.add("log\\kook_bot.log")`` 无限追加，长期跑会把磁盘写满。
-
-另外这里负责**接管标准库 logging**：khl 内部用的是 ``logging.getLogger('khl.xxx')``，
-命令执行时抛的异常、网关断开的原因都只写进那里。如果不桥接到 loguru，
-表现就是"机器人不回应、控制台什么也没有"——这类问题几乎无法排查。
-"""
 import logging
 import sys
 

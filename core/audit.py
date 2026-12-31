@@ -1,12 +1,4 @@
 # -*- coding: utf-8 -*-
-"""命令使用审计日志（原 main.py 的 ``handle_all_messages``）。
-
-原实现有两个问题：
-* 正则没匹配上时 ``command`` 变量未定义，随后 ``logger.info`` 里引用它会抛 ``NameError``；
-* 对**每条**消息都先拼日志字符串再判断，属于白跑的开销。
-
-这里改成先做"首字符是否命令前缀"的快判，命中才解析、才记日志。
-"""
 import re
 
 from khl import Message

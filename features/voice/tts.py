@@ -1,21 +1,12 @@
 # -*- coding: utf-8 -*-
-"""文字转语音：edge-tts 在线合成 → ffmpeg 解码成 48k 立体声 s16le PCM。
-
-对应原 ``main1.py`` 的 ``tts_pcm`` / ``tts_to_pcm`` / ``pcm_cache``。
-
-改动：
-* ``edge_tts`` 改成**懒加载**（函数内 import）。它依赖链很长（aiohttp、certifi、tabulate…），
-  而且没装的时候不应该让整个机器人起不来——现在只在真的要用语音时才 import。
-* 合成失败不再返回空 bytes 让上层"静默卡住"，而是抛 :class:`TtsError`，由会话层回消息提示。
-* ffmpeg 参数加 ``-nostdin``：避免它去抢标准输入（RTP 推流时尤其重要）。
-"""
 import asyncio
 import shutil
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from loguru import logger
 
 from .audio import CHANNELS, SAMPLE_RATE, PcmCache
+from .local_tts import LocalTts, LocalTtsError
 
 
 class TtsError(RuntimeError):
@@ -27,31 +18,68 @@ def ffmpeg_path() -> str:
     return shutil.which("ffmpeg") or ""
 
 
-def dependency_status() -> Tuple[bool, str]:
-    """检查依赖是否齐全，返回 (是否可用, 缺失说明)。"""
+def dependency_status(engine: str = "edge") -> Tuple[bool, str]:
+    """检查依赖是否齐全，返回 (是否可用, 缺失说明)。
+
+    ``engine`` 为 ``local`` 时检查 comtypes（Windows SAPI 方案），
+    否则检查 edge-tts（在线合成）。ffmpeg 两种都要。
+    """
     missing: List[str] = []
     if not ffmpeg_path():
         missing.append("ffmpeg（需要能在 PATH 里直接执行）")
-    try:
-        import edge_tts  # noqa: F401
-    except Exception:
-        missing.append("edge-tts（pip install edge-tts）")
+    if (engine or "edge").lower() == "local":
+        try:
+            import comtypes  # noqa: F401
+        except Exception:
+            missing.append("comtypes（pip install comtypes，本地 SAPI 需要）")
+    else:
+        try:
+            import edge_tts  # noqa: F401
+        except Exception:
+            missing.append("edge-tts（pip install edge-tts）")
     if missing:
         return False, "缺少依赖：" + "、".join(missing)
     return True, ""
 
 
 class TtsEngine:
-    """带缓存的中文语音合成。"""
+    """带缓存的中文语音合成（``edge`` 在线 / ``local`` 本机 SAPI）。"""
 
-    def __init__(self, cache: PcmCache, voice: str, rate: str) -> None:
+    def __init__(
+        self,
+        cache: PcmCache,
+        voice: str,
+        rate: str,
+        engine: str = "edge",
+        local_voice: str = "",
+        local_rate: int = 0,
+    ) -> None:
         self._cache = cache
         self._voice = voice
         self._rate = rate
+        self._engine = (engine or "edge").strip().lower()
+        if self._engine not in ("edge", "local"):
+            logger.warning(f"[tts] 未知的 VOICE_TTS_ENGINE={engine!r}，回退到 edge")
+            self._engine = "edge"
+        self._local = (
+            LocalTts(local_voice, int(local_rate or 0)) if self._engine == "local" else None
+        )
 
     @property
     def cache(self) -> PcmCache:
         return self._cache
+
+    @property
+    def engine(self) -> str:
+        return self._engine
+
+    @property
+    def local(self) -> Optional[LocalTts]:
+        return self._local
+
+    def close(self) -> None:
+        if self._local is not None:
+            self._local.close()
 
     async def get_pcm(self, text: str) -> bytes:
         """取某个文本的 PCM（命中缓存直接返回）。"""
@@ -64,6 +92,20 @@ class TtsEngine:
         return pcm
 
     async def _synthesize(self, text: str) -> bytes:
+        if self._local is not None:
+            return await self._synthesize_local(text)
+        return await self._synthesize_edge(text)
+
+    async def _synthesize_local(self, text: str) -> bytes:
+        """本机 SAPI：出 WAV，交给 ffmpeg 统一转 48k 立体声。"""
+        assert self._local is not None
+        try:
+            wav = await self._local.synth(text)
+        except LocalTtsError as exc:
+            raise TtsError(str(exc)) from exc
+        return await self._decode(wav)
+
+    async def _synthesize_edge(self, text: str) -> bytes:
         try:
             import edge_tts
         except Exception as exc:  # 没装 edge-tts
@@ -83,7 +125,8 @@ class TtsEngine:
 
         return await self._decode(mp3)
 
-    async def _decode(self, mp3: bytearray) -> bytes:
+    async def _decode(self, audio: bytes) -> bytes:
+        """任意容器（mp3/wav）→ 48k 立体声 s16le PCM。"""
         exe = ffmpeg_path()
         if not exe:
             raise TtsError("找不到 ffmpeg，请先安装并加入 PATH")
@@ -101,7 +144,7 @@ class TtsEngine:
             stderr=asyncio.subprocess.PIPE,
         )
         try:
-            pcm, err = await proc.communicate(bytes(mp3))
+            pcm, err = await proc.communicate(audio)
         finally:
             # communicate 已经回收进程；这里只做保险，防止异常路径留僵尸进程
             if proc.returncode is None:
@@ -116,5 +159,5 @@ class TtsEngine:
             raise TtsError(f"ffmpeg 解码失败（code={proc.returncode}）{detail}")
         if not pcm:
             raise TtsError("ffmpeg 解码结果为空")
-        logger.debug(f"[tts] 解码完成 {len(pcm) / 1024:.0f}KB（{len(mp3) / 1024:.0f}KB mp3）")
+        logger.debug(f"[tts] 解码完成 {len(pcm) / 1024:.0f}KB（源 {len(audio) / 1024:.0f}KB）")
         return pcm

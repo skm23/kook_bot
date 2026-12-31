@@ -1,15 +1,4 @@
 # -*- coding: utf-8 -*-
-"""语音链路用到的 KOOK REST 接口。
-
-重要决定：**不新建 aiohttp.ClientSession，也不新建 WebSocket**。
-
-原 ``main1.py`` 自己维护一套 ``Api`` + 一条 WS 网关连接。如果原样塞进 kook_bot，
-就会出现"同一个 bot token 挂两条 WS"——KOOK 网关不做分片，同一事件可能只推到其中一条，
-表现为时不时收不到进出频道的通知。这里全部复用 khl 已建立的 HTTP 会话
-（同一个连接池、同一份 token、同一套限流），事件则走 khl 的事件总线。
-
-所以本模块只做一件事：把"语音需要的几个接口"包成有类型的方法。
-"""
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
