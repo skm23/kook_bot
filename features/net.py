@@ -1,10 +1,4 @@
 # -*- coding: utf-8 -*-
-"""网络与时间小工具（``/ping``、``/time``）。
-
-来源：原 ``main.py`` 的 measure_ping + 两个命令。
-原实现里还有一个 ``command_timestamps`` 全局字典（记了又删，没人读），
-这里直接去掉——不留无用的跨功能状态。
-"""
 import asyncio
 import datetime
 import statistics

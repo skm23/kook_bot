@@ -1,11 +1,4 @@
 # -*- coding: utf-8 -*-
-"""帮助菜单（``!help`` / ``！help``）。
-
-帮助内容由各功能在 setup 时登记到 :class:`core.help.HelpCenter`，本模块只负责渲染，
-所以以后加功能不用再回来改这里的文案。
-
-命令前缀保持原来的 ``!`` 和 ``！``：``/help`` 在这个服务器上属于别的机器人。
-"""
 from khl import Message
 
 from core.ui import Theme, guarded, reply, titled_card

@@ -1,13 +1,10 @@
 .env
-*.md
 *.log
 .vscode
-text_kook_bot.py
 .python-version
 
 config1/          # 历史目录，内容已合并回 config/，留在 _legacy_backup 下
 _legacy_backup/
-.venv/
 __pycache__/
 
 func/gui_console.py

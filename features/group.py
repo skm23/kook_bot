@@ -1,9 +1,5 @@
 # -*- coding: utf-8 -*-
 """分组统计（``/start``、``/j``、``/end n``、``/status``）。
-
-来源：原 ``main.py`` 的 4 个命令 + ``func/group_man.py`` 的 ``GroupManager``。
-
-注意：分组是**全服单场**统计（一次只开一场，跨频道共用），这是原有玩法，
 没有按频道隔离；状态只在本模块内可见，外部拿不到也不该拿。
 """
 import random

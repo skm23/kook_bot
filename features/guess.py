@@ -1,13 +1,4 @@
 # -*- coding: utf-8 -*-
-"""猜数字游戏。
-
-来源：原 ``main.py`` 的 6 个命令 + ``func/guess_num.py`` 的两个状态类。
-合并后本模块自包含：游戏状态、排行榜、命令注册都在这里，不依赖别的功能。
-
-内存相关的改动：
-* ``player_stats`` 原来只增不减（每个来玩过的人永久留一条），现在超过
-  :data:`MAX_STAT_PLAYERS` 就按排行榜口径裁剪，只留最靠前的记录。
-"""
 import random
 import time
 from typing import Dict, List, Optional

@@ -1,14 +1,4 @@
 # -*- coding: utf-8 -*-
-"""哈希计算（``/hash``、``/hashhelp``）。
-
-来源：原 ``func/hash_calculator.py`` + ``main.py`` 的两个命令。
-
-隔离/内存上的改动：
-原来的 ``HashCalculator`` 是模块级**单例**，算法、编码、大小写、HMAC 密钥全挂在
-``self`` 上——两个请求交错时参数会互相串（现在恰好没有 await 点，但这属于
-"能跑但结构上不安全"的共享可变状态）。这里改成无状态函数，
-每次调用自己算一遍参数对象，算完即弃。
-"""
 import base64
 import binascii
 import hashlib

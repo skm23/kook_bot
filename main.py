@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""kook_bot 入口。
-
-这里只做四件事：读配置 → 建 Bot → 装配功能 → 启动。
-具体业务在 ``features/``，通用能力在 ``core/``；本文件不再存放任何功能实现，
-也不再持有跨功能的全局状态。
-"""
 import asyncio
 
 from loguru import logger

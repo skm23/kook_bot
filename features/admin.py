@@ -1,15 +1,4 @@
 # -*- coding: utf-8 -*-
-"""管理员操作：``/stop``、``/restart``。
-
-来源：原 ``main.py`` 的两个命令。
-
-隔离/正确性上的改动：
-* **重启不再留双实例。** 原来是 ``os.system("python main.py")`` 且本进程不退出：
-  ``os.system`` 会阻塞在子进程（一个长期运行的机器人）上，结果新旧两个 bot 同时在线——
-  同一条消息回两遍、内存直接翻倍。现在用 ``subprocess.Popen`` 拉起脱离的进程后
-  ``os._exit``，保证任何时刻只有一个实例。
-* 管理员名单只从配置来（``ADMIN_USER_IDS``），不再散落在代码里。
-"""
 import os
 import subprocess
 import sys

@@ -33,11 +33,6 @@ def _load(name: str):
 
 
 def install_all(ctx) -> List[str]:
-    """逐个装配功能，单个功能出错只跳过它自己。
-
-    这是"隔离"最实际的一条：某个功能（比如缺 edge-tts 的语音模块）装配失败，
-    其它功能照常上线，而不是整个机器人起不来。
-    """
     installed: List[str] = []
     for name in FEATURES:
         try:

@@ -1,17 +1,4 @@
 # -*- coding: utf-8 -*-
-"""骗子酒馆（``/创建游戏``、``/加入游戏``、``/开始游戏``、``/质疑`` + 私信出牌）。
-
-来源：原 ``main.py`` 的 700~1481 行 + ``func/Ch_Tavern.py``。
-
-隔离/内存上的改动：
-* 原来对局状态在 ``main.py`` 的全局 ``games`` 字典、轮盘概率在 ``func`` 的另一个全局
-  ``roulette_state``，两边用 ``f"{channel_id}:{player_id}"`` 字符串拼 key 关联，
-  对局结束后要按前缀去扫那个全局字典做清理——典型的"没隔离 + 漏清理"。
-  现在轮盘概率直接挂在 :class:`TavernTable` 上，对局删掉时一起回收。
-* 对局多了会残留（玩家建了房间不说话就跑），加 ``_prune_stale()``：
-  新建房间时顺手清掉等待超 2 小时、进行中超 6 小时的对局。
-* 私信出牌监听只在私信频道生效（原实现对所有频道的每条消息都会跑一遍）。
-"""
 import random
 import time
 from typing import Dict, List, Optional

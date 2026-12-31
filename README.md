@@ -1,0 +1,224 @@
+# KOOK Bot 项目说明
+
+基于 [khl-py](https://github.com/khl-py/khl.py) 的 KOOK 机器人：猜数字、分组统计、骗子酒馆、
+哈希计算、网络工具，以及**语音频道进出播报**（原 `main1.py` 的功能）。
+
+## 快速开始
+
+```powershell
+# 依赖（语音播报还需要系统装好 ffmpeg 并加入 PATH）
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 配置
+#   config/.env          BOT_TOKEN / ADMIN_USER_IDS ...
+#   config/setting.json  loguru_create / use_admin_user_ids
+
+.venv\Scripts\python.exe main.py            # 启动
+.venv\Scripts\python.exe tools\selftest.py  # 离线自检（不连网关，验证装配是否正常）
+```
+
+> 本项目是"脚本目录"形式，不进 site-packages，所以**不要**用 `pip install -e .`；
+> 依赖清单见 `requirements.txt`。
+
+> 配置已统一到 `config/`：`config/.env`（密钥）+ `config/setting.json`（开关）。
+> 旧的 `config1/` 已合并进 `config/` 并整体移到 `_legacy_backup/config1/`，
+> 只有在需要还原时才用得上。
+
+## 项目结构
+
+```
+kook_bot/
+├── main.py                 # 入口：读配置 → 建 Bot → 装配功能 → 启动（不到 100 行）
+├── core/                   # 内核：与具体功能无关
+│   ├── config.py           # 配置读取（唯一入口，路径不依赖工作目录）
+│   ├── logging.py          # 控制台 UTF-8 + 日志轮转
+│   ├── ui.py               # 卡片构造 / 统一回复 / 命令异常兜底
+│   ├── help.py             # 帮助中心（各功能自行登记条目）
+│   ├── context.py          # Context：功能模块唯一可见的依赖包
+│   └── audit.py            # 命令使用审计日志
+├── features/               # 功能：一个模块 = 一个功能（状态 + 命令 + 事件）
+│   ├── __init__.py         # FEATURES 清单与装配/收尾
+│   ├── guess.py            # 猜数字
+│   ├── group.py            # 分组统计
+│   ├── tavern.py           # 骗子酒馆
+│   ├── hashtool.py         # 哈希计算
+│   ├── net.py              # ping / time
+│   ├── greeting.py         # 欢迎新成员 + @ 彩蛋
+│   ├── admin.py            # /stop /restart
+│   ├── help.py             # !help
+│   └── voice/              # 语音频道播报
+│       ├── __init__.py     # /log /unlog /vol + 三个事件
+│       ├── api.py          # 复用 khl 的 HTTP 会话调 KOOK 接口
+│       ├── audio.py        # PCM 常量 / 静音块 / 音量缩放 / LRU 缓存
+│       ├── tts.py          # edge-tts 合成 + ffmpeg 解码
+│       ├── stream.py       # 常驻 ffmpeg RTP 推流
+│       ├── panel.py        # 音量面板卡片 JSON
+│       └── session.py      # 一次语音监听的状态机
+├── func/                   # 仅剩本地调试用的 GUI 控制台（tkinter 懒加载）
+├── tools/selftest.py       # 离线自检：配置/依赖/装配/命令注册/内存
+├── tools/dispatch_test.py  # 离线投递测试：假消息 → 命令 → 回复，不联网
+├── tools/live_probe.py     # 联网自检：真的连网关，自发命令看能不能回
+└── _legacy_backup/         # 重构前的 main.py、func 模块与旧 config1/ 备份
+```
+
+## 排查"没反应"
+
+机器人启动成功但输入命令没反应，按这三层逐步缩小范围（每层都有现成脚本）：
+
+1. **装配层**：`.venv\Scripts\python.exe tools\selftest.py`
+   看功能是否 9/9、命令是否 26 条、依赖是否 OK。
+2. **命令层**：`.venv\Scripts\python.exe tools\dispatch_test.py`
+   假造一条 `!help` 消息投进去，看有没有回复。这一层不联网，
+   能排除"命令没注册 / 前缀对不上 / 解析崩了"。
+3. **网关层**：`.venv\Scripts\python.exe tools\live_probe.py "!help"`
+   真的连上网关，让机器人给自己发一条命令，看事件能不能推回来、
+   命令能不能执行、回复能不能发出去。它会打印机器人身份、所在服务器与文本频道。
+
+日志方面：`core/logging.py` 把标准库 `logging` 桥接到了 loguru
+（khl 内部用的是标准库 logging，网关断线重连、消息处理异常都只写在那里，
+不桥接就表现为"启动成功然后一片安静"）。
+控制台级别由 `config/.env` 的 `LOG_LEVEL` 控制（默认 `INFO`，排查时设 `DEBUG`），
+文件日志始终记 `DEBUG`。
+
+## 功能隔离约定
+
+这是本次重构的核心规则，加新功能请照做：
+
+1. **一个功能一个模块**，放 `features/<name>.py`，自带状态、命令、事件；
+   对外只暴露 `setup(ctx)`，需要收尾再加 `shutdown(ctx)`。
+2. **功能之间不互相 import**。要共享的东西放进 `core`，通过 `Context` 传进来
+   （目前只有 `bot`、`settings`、`help`）。
+3. **不在 `main.py` 写业务逻辑**，也不在 `main.py` 放跨功能的全局状态。
+4. **状态跟着功能走**：谁的状态谁管理，删除对局/退出频道时自己清理干净。
+5. **单点故障不扩散**：`install_all()` 对每个功能单独 try/except，
+   某个功能（比如缺依赖的语音）装配失败，其它功能照常上线。
+6. 新功能上线三件事：写模块 → 加进 `features/__init__.py` 的 `FEATURES` →
+   在 `setup` 里 `ctx.help.add(...)` 登记帮助。
+
+## 命令一览
+
+| 功能 | 命令 |
+| --- | --- |
+| 猜数字 | `/猜数字` `/新游戏` `/猜 50` `/提示` `/结束` `/排行榜` |
+| 分组统计 | `/分组` `/start` `/j` `/end 3` `/status` |
+| 骗子酒馆 | `/骗子酒馆` `/创建游戏` `/加入游戏` `/开始游戏` `/质疑`，私信 `出牌 A 3`、`状态` |
+| 哈希 | `/hash hello ALG sha256 OUT base64 HMAC k`、`/hashhelp` |
+| 工具 | `/ping` `/time` |
+| 语音播报 | `/log`（别名 `/加入`）`/unlog` `/vol` `/vol 60` `/vol +5` |
+| 管理员 | `/stop` `/restart`（仅 `ADMIN_USER_IDS`） |
+| 帮助 | `!help` / `！help`（`/help` 属于别的机器人） |
+
+## 卡片按钮：点一下等于发一条命令
+
+每张功能卡片底部都挂了一行按钮，用户既能打字也能点按钮，两条路径共用同一套解析/权限/兜底逻辑。
+
+- **约定：按钮的 `value` 就是一条命令文本**（如 `/猜 50`、`!help`）。点击后 KOOK 推
+  `message_btn_click`，`core/buttons.py` 把 value 还原成一条 `PublicMessage` 再投进
+  `bot.command.handle`，所以功能模块**不需要为按钮写回调**。
+- 模块里只需要一个 `BUTTONS` 元组 + `_say()` 出口（在 `from core.ui import` 之后定义），
+  所有回复统一走 `await _say(msg, 卡片)` 就自动带按钮：
+
+  ```python
+  BUTTONS = (("📡 测延迟", "/ping"), ("🕐 当前时间", "/time"))
+
+  async def _say(msg, content, **kwargs):
+      return await reply(msg, content, buttons=BUTTONS, **kwargs)
+  ```
+
+- **一行最多 4 个按钮**（KOOK 实测：第 5 个会让整张卡片被拒，报
+  `40000 卡片消息json没有通过验证或者不存在`）。超过 4 个会自动拆成两行，并按行数均分
+  （5 个 → 3+2，而不是 4+1），见 `core.ui.action_rows` 与 `MAX_BUTTONS_PER_ROW / MAX_BUTTON_ROWS`。
+- 例外：**带参数的 `/vol +5` 这类按钮不经过命令系统**，由 `features/voice` 自己原地刷新音量面板
+  （`core/buttons._is_owned`）；卡片上光秃秃的 `/vol` 按钮仍然是普通命令。
+- 语音频道里的音量面板按钮用的也是同一机制，只是走的是语音模块的 `on_panel_button`。
+- 私聊（channel_type 非 `GROUP`）里的按钮点击暂不路由——`command.handle` 依赖公会频道上下文。
+- **事件字段位置坑**：`message_btn_click` 是"系统消息"，外层是
+  `channel_type='PERSON' / target_id=<机器人 id> / author_id='1'`，这些都没用；
+  真正要用的 `value` / `user_id` / `target_id`(频道) / `guild_id` / `user_info`(点击者资料)
+  全在 `event.body` 里。少读一个 `body.guild_id`，合成消息就没有公会，`/log` 会误报
+  「只能在服务器的文字频道里使用该命令」——`tools/button_test.py` 现在会先断言这几个字段。
+
+离线验证：`python tools/button_test.py`（构造 `message_btn_click` 事件，检查"回复了没有、按钮挂上没有"）。
+
+## 卡片可见性：默认"只有发指令的人能看到"
+
+`core.ui.reply()` 默认 `temp=True` → 走 KOOK 的**临时消息**，只有发指令 / 点按钮的那个人能看到，
+频道里不会刷屏。实现上用的是 `PublicMessage.reply(is_temp=True)`（khl 会把
+`temp_target_id` 自动填成 `author_id`）；**不要自己传 `temp_target_id=`**，那个值会被
+`reply()` 里的默认空串覆盖，消息照样公开。
+
+- 默认私密：`!help`、`/hash*`、`/ping`、`/time`、`/stop` `/restart`、`/vol` 及其报错卡片、系统错误卡片。
+- 显式 `temp=False`（全频道可见）的功能：
+  | 模块 | 为什么公开 |
+  | --- | --- |
+  | 猜数字 `guess` | 公开玩法，别人要看进度和结果 |
+  | 分组统计 `group` | 名单、分组结果要大家一起看 |
+  | 骗子酒馆 `tavern` | 多人对局，创建/加入/开始/质疑都要全场可见 |
+  | 语音 `/log` `/unlog` 通知 | 让大家知道机器人进了/退了语音频道 |
+  | 被 @ 时的彩蛋 | 本来就该公开 |
+- 音量面板（`/log` 后出现在语音频道聊天栏的那张卡）是 `channel.send` 发的**公开**消息，
+  所有人都能看到、都能点，不受 `temp` 影响。
+- 私聊（`PrivateChannel`）不支持临时消息，`reply()` 会自动按普通消息发。
+- 发送失败会**逐级降级**：临时+引用 → 临时不带引用 → 普通 → 普通不带引用。
+  （第一个最容易失败：引用一条已被删除的消息，KOOK 回 `40000 引用不存在或者你没有权限操作`。）
+- 临时消息里照样能挂按钮，点按钮仍然走 `core/buttons.py` 的命令路由，回复依旧只对该用户可见。
+
+## 语音播报
+
+- `/log`：机器人加入发命令者**当前所在**的语音频道；
+- 有人进频道 → 语音念昵称；离开也念；频道里没人了自动退出；
+- 语音频道聊天栏会出现音量面板，点按钮或 `/vol 60` 调整（音量在 Python 侧缩放 PCM，改它不用重启推流）；
+- `/unlog`：主动退出。
+
+链路：`edge-tts` 合成 mp3（全程内存）→ `ffmpeg` 解码成 48k 立体声 PCM → 常驻 `ffmpeg`
+按 Opus/RTP 推流。依赖系统 `ffmpeg` + `pip install edge-tts`，缺了会在执行 `/log` 时明确提示。
+
+**和原 `main1.py` 的关键差异**：不再自建 WebSocket。原来那套自己连 WS 收事件的做法，
+如果直接塞进 kook_bot，会出现同一个 bot token 挂两条 WS —— KOOK 网关不做分片，
+同一事件可能只推到其中一条，表现为"有时收不到进出频道通知"。
+现在命令走 `@bot.command`，进出频道走 `@bot.on_event`，按钮点击走 `MESSAGE_BTN_CLICK` 事件；
+HTTP 也复用 khl 已有的会话（同一个连接池/token/限流）。
+
+## 配置项
+
+`config/.env`（或 `config1/.env`）：
+
+```env
+BOT_TOKEN=               # 必填
+ADMIN_USER_IDS=          # 逗号分隔，留空则 /stop /restart 不可用
+WELCOME_CHANNEL_ID=      # 新成员欢迎频道，留空则不启用
+LOG_LEVEL=INFO           # 控制台日志级别，排查问题时设 DEBUG
+# 语音（都可省略，下面是默认值）
+VOICE_ENABLED=1
+VOICE_TTS_VOICE=zh-CN-XiaoxiaoNeural   # 也可换 zh-CN-YunxiNeural 等
+VOICE_TTS_RATE=+0%                     # +8% 略快，-10% 略慢
+VOICE_VOLUME=80
+VOICE_CACHE_MB=6                       # PCM 缓存上限（硬上限）
+VOICE_CACHE_ITEMS=32
+```
+
+`config/setting.json`：
+
+```json
+{ "loguru_create": 1, "use_admin_user_ids": 1 }
+```
+
+## 内存相关的设计取舍
+
+- **PCM 缓存有硬上限**：默认 6MB / 32 条（`VOICE_CACHE_MB`、`VOICE_CACHE_ITEMS`），
+  按字节数淘汰，不是只看条数。缓存跨会话保留，是为了下次进人播报不用重新合成；
+  它不会随时间增长。机器人退出时整块释放。
+- **静音块按毫秒复用**，不再每句现分配。
+- **tkinter 懒加载**：`from func import GUIConsole` 才会拉起 Tcl/Tk（实测约 7.6MB 常驻）。
+- **日志轮转**：10MB 轮转 / 保留 7 天，原来是无限追加。
+- **僵尸对局清理**：骗子酒馆等待超 2 小时、进行中超 6 小时的对局会在下次建局时被回收，
+  轮盘概率表随对局一起释放（以前是另一个全局字典，按键名前缀扫着删）。
+- **猜数字战绩封顶 500 人**（`features/guess.py: MAX_STAT_PLAYERS`），按排行榜口径裁剪。
+
+## 开发约定
+
+- 日志用 `loguru`，用户可见的错误统一走 `core.ui.reply_error`；
+- 命令处理函数加 `@guarded("日志文案", "给用户看的文案")`，异常不会冒到框架；
+- 卡片优先用 `core.ui` 里的 `section_card` / `titled_card`，别在每个命令里重抄 `Card(Module.Section(...))`；
+- 所有路径从 `core.config.BASE_DIR` 推导，不要写相对路径（换目录启动就废）；
+- 骗子酒馆的私信逻辑依赖用户开启"允许陌生人私信"，这是平台限制，代码里已在失败时提示。
