@@ -6,7 +6,7 @@
 这样删掉/替换任何一个功能模块都不会牵连别的模块。
 """
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Dict
 
 from .config import Settings
 from .help import HelpCenter
@@ -14,11 +14,18 @@ from .help import HelpCenter
 
 @dataclass
 class Context:
-    """机器人实例 + 配置 + 帮助中心。"""
+    """机器人实例 + 配置 + 帮助中心 + 供外部（网页控制台等）读取的服务槽。
+
+    ``services`` 是"功能自己登记、外部按名字取"的约定：
+    功能模块 ``setup`` 时把需要被外部调用的对象放进来（例如语音会话
+    ``ctx.services["voice"] = session``），网页控制台这类外部组件按名字取用，
+    双方都不用 import 对方，功能模块之间也仍然互不依赖。
+    """
 
     bot: Any
     settings: Settings
     help: HelpCenter
+    services: Dict[str, Any] = field(default_factory=dict)
     _me_id: str = field(default="", init=False, repr=False)
 
     async def me_id(self) -> str:

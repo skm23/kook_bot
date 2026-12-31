@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 import os
-import subprocess
-import sys
 
 from khl import Message
 from loguru import logger
 
-from core.config import BASE_DIR
+from core.runtime import go_offline, spawn_self
 from core.ui import Theme, reply, section_card
 
 # 卡片底部按钮：点一下等于发对应命令（具体路由见 core/buttons.py）
@@ -27,17 +25,6 @@ def _check_admin(ctx, msg: Message) -> bool:
     return ctx.is_admin(msg.author_id)
 
 
-def _spawn_self() -> None:
-    """用新进程重启机器人（脱离当前进程组，父进程马上去世）。"""
-    script = os.path.abspath(sys.argv[0])
-    argv = [sys.executable, script]
-    kwargs = {"cwd": str(BASE_DIR), "close_fds": True}
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    logger.info(f"🔄 拉起新进程: {' '.join(argv)}（工作目录 {BASE_DIR}）")
-    subprocess.Popen(argv, **kwargs)
-
-
 def setup(ctx) -> None:
     bot = ctx.bot
 
@@ -52,10 +39,7 @@ def setup(ctx) -> None:
             await _say(msg, section_card("✅ 正在关闭机器人...", Theme.SUCCESS))
         except Exception:
             pass
-        try:
-            await bot.client.offline()
-        except Exception as exc:
-            logger.warning(f"[admin] 下线失败: {exc}")
+        await go_offline(bot)
         os._exit(1)
 
     @bot.command(name="restart", prefixes=["/"], desc="重启机器人")
@@ -69,12 +53,9 @@ def setup(ctx) -> None:
             await _say(msg, section_card("✅ 正在重启机器人...", Theme.SUCCESS))
         except Exception:
             pass
-        try:
-            await bot.client.offline()
-        except Exception as exc:
-            logger.warning(f"[admin] 下线失败: {exc}")
+        await go_offline(bot)
 
-        _spawn_self()
+        spawn_self()
         os._exit(0)   # 关键：本进程必须退出，否则会出现两个 bot 同时在线
 
     ctx.help.add("管理员", [

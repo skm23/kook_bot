@@ -5,6 +5,7 @@ import asyncio
 from loguru import logger
 
 import features
+import webconsole
 from core.audit import install_command_log
 from core.buttons import install_button_router
 from core.config import load_settings
@@ -44,6 +45,8 @@ def build_context(settings):
     install_command_log(bot)
     install_button_router(ctx)
     installed = features.install_all(ctx)
+    # 登记给网页控制台看（功能清单不需要反向 import features）
+    ctx.services["features"] = installed
     logger.info(f"已装配 {len(installed)}/{len(features.FEATURES)} 个功能：{', '.join(installed)}")
     return ctx
 
@@ -56,6 +59,9 @@ async def run(settings) -> int:
         logger.error("Token 不可用，已停止启动。请检查 config/.env 里的 BOT_TOKEN")
         return 1
 
+    # 网页控制台先起来：这样连网关的过程、失败原因都能在网页里看到
+    console = await webconsole.start_console(ctx)
+
     logger.success("🎉 启动机器人，正在连接 KOOK 网关...")
     try:
         await bot.start()
@@ -66,6 +72,8 @@ async def run(settings) -> int:
         logger.warning("网关连接已断开（bot.start() 返回）")
     finally:
         await features.shutdown_all(ctx)
+        if console is not None:
+            await console.stop()
     return 0
 
 

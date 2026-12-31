@@ -41,7 +41,11 @@ DEFAULT_TTS_VOICE = "zh-CN-XiaoxiaoNeural"     # edge-tts 中文女声
 DEFAULT_TTS_RATE = "+0%"                       # "+8%" 略快，"-10%" 略慢
 DEFAULT_VOLUME = 80
 DEFAULT_CACHE_MB = 6.0
+DEFAULT_WEB_HOST = "127.0.0.1"                 # 只监听本机，别人连不上
+DEFAULT_WEB_PORT = 8720
+DEFAULT_WEB_LOG_LINES = 400                    # 控制台内存里保留的日志条数
 _LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR")
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
 def _unquote(raw: str) -> str:
@@ -135,6 +139,27 @@ class VoiceSettings:
 
 
 @dataclass(frozen=True)
+class WebSettings:
+    """网页控制台配置（``WEB_*``）。
+
+    安全默认：只监听 ``127.0.0.1``，不设令牌；一旦 ``WEB_HOST`` 改成非本机地址，
+    就必须同时给 ``WEB_TOKEN``，否则控制台拒绝启动——它手里握着"重启/关闭机器人"
+    这种开关，不能让同一个局域网里的人随手点。
+    """
+
+    enabled: bool = True
+    host: str = DEFAULT_WEB_HOST
+    port: int = DEFAULT_WEB_PORT
+    token: str = ""
+    log_lines: int = DEFAULT_WEB_LOG_LINES
+
+    @property
+    def loopback(self) -> bool:
+        """是否只监听本机回环地址。"""
+        return self.host.lower() in _LOOPBACK_HOSTS
+
+
+@dataclass(frozen=True)
 class Settings:
     """整个项目的配置快照。"""
 
@@ -145,6 +170,7 @@ class Settings:
     log_level: str = "INFO"
     welcome_channel_id: str = DEFAULT_WELCOME_CHANNEL
     voice: VoiceSettings = field(default_factory=VoiceSettings)
+    web: WebSettings = field(default_factory=WebSettings)
     env_file: str = ""
     setting_file: str = ""
     notes: Tuple[str, ...] = ()
@@ -193,10 +219,20 @@ def load_settings() -> Settings:
         cache_max_items=_as_int(pick("VOICE_CACHE_ITEMS", "32"), 32, 4, 200),
     )
 
+    web = WebSettings(
+        enabled=_as_flag(pick("WEB_ENABLED", "1")),
+        host=pick("WEB_HOST", DEFAULT_WEB_HOST) or DEFAULT_WEB_HOST,
+        port=_as_int(pick("WEB_PORT", str(DEFAULT_WEB_PORT)), DEFAULT_WEB_PORT, 1024, 65535),
+        token=pick("WEB_TOKEN"),
+        log_lines=_as_int(pick("WEB_LOG_LINES", str(DEFAULT_WEB_LOG_LINES)), DEFAULT_WEB_LOG_LINES, 100, 5000),
+    )
+
     if not token:
         notes.append("没有配置 BOT_TOKEN")
     if not admin_ids:
         notes.append("没有配置 ADMIN_USER_IDS，管理员命令（/stop、/restart）将不可用")
+    if web.enabled and not web.loopback and not web.token:
+        notes.append(f"WEB_HOST={web.host} 但没有配置 WEB_TOKEN，网页控制台将拒绝启动")
 
     return Settings(
         token=token,
@@ -206,6 +242,7 @@ def load_settings() -> Settings:
         log_level=log_level,
         welcome_channel_id=pick("WELCOME_CHANNEL_ID", DEFAULT_WELCOME_CHANNEL),
         voice=voice,
+        web=web,
         env_file=str(env_path) if env_path else "",
         setting_file=str(setting_path) if setting_path else "",
         notes=tuple(notes),

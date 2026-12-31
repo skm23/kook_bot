@@ -1,7 +1,7 @@
 [project]
 name = "kook-bot"
-version = "0.2.0"
-description = "KOOK 机器人：猜数字 / 分组统计 / 骗子酒馆 / 哈希计算 / 语音频道播报"
+version = "0.3.0"
+description = "KOOK 机器人：猜数字 / 分组统计 / 骗子酒馆 / 哈希计算 / 语音频道播报 / 网页控制台"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

@@ -75,6 +75,8 @@ def setup(ctx) -> None:
     tts = TtsEngine(PcmCache(cfg.cache_max_bytes, cfg.cache_max_items), cfg.voice, cfg.rate)
     session = VoiceSession(api, tts, cfg)
     _SESSION = session
+    # 登记给外部组件（网页控制台）用：它按名字取会话，不需要 import 本模块
+    ctx.services["voice"] = session
 
     ready, hint = dependency_status()
     if ready:

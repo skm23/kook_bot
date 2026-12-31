@@ -13,8 +13,9 @@
 #   config/.env          BOT_TOKEN / ADMIN_USER_IDS ...
 #   config/setting.json  loguru_create / use_admin_user_ids
 
-.venv\Scripts\python.exe main.py            # 启动
+.venv\Scripts\python.exe main.py            # 启动（自带网页控制台 http://127.0.0.1:8720/）
 .venv\Scripts\python.exe tools\selftest.py  # 离线自检（不连网关，验证装配是否正常）
+.venv\Scripts\python.exe tools\webconsole_probe.py  # 网页控制台自检（假 bot 打全部接口）
 ```
 
 > 本项目是"脚本目录"形式，不进 site-packages，所以**不要**用 `pip install -e .`；
@@ -55,8 +56,14 @@ kook_bot/
 │       ├── panel.py        # 音量面板卡片 JSON
 │       └── session.py      # 一次语音监听的状态机
 ├── func/                   # 仅剩本地调试用的 GUI 控制台（tkinter 懒加载）
+├── webconsole/             # 网页控制台（本机 HTTP 服务，不是 KOOK 功能）
+│   ├── __init__.py         # start_console(ctx) 入口
+│   ├── server.py           # aiohttp 路由：状态 / 日志 / 语音 / 发消息 / 重启
+│   ├── logs.py             # 有界日志缓冲（文件尾补历史 + loguru sink 收实时）
+│   └── static/             # 前端三件套：index.html / style.css / app.js
 ├── tools/selftest.py       # 离线自检：配置/依赖/装配/命令注册/内存
 ├── tools/dispatch_test.py  # 离线投递测试：假消息 → 命令 → 回复，不联网
+├── tools/webconsole_probe.py # 离线自检网页控制台：假 bot 打全部接口
 ├── tools/live_probe.py     # 联网自检：真的连网关，自发命令看能不能回
 └── _legacy_backup/         # 重构前的 main.py、func 模块与旧 config1/ 备份
 ```
@@ -87,7 +94,7 @@ kook_bot/
 1. **一个功能一个模块**，放 `features/<name>.py`，自带状态、命令、事件；
    对外只暴露 `setup(ctx)`，需要收尾再加 `shutdown(ctx)`。
 2. **功能之间不互相 import**。要共享的东西放进 `core`，通过 `Context` 传进来
-   （目前只有 `bot`、`settings`、`help`）。
+   （目前有 `bot`、`settings`、`help`，以及给外部组件用的 `services`）。
 3. **不在 `main.py` 写业务逻辑**，也不在 `main.py` 放跨功能的全局状态。
 4. **状态跟着功能走**：谁的状态谁管理，删除对局/退出频道时自己清理干净。
 5. **单点故障不扩散**：`install_all()` 对每个功能单独 try/except，
@@ -179,6 +186,43 @@ kook_bot/
 现在命令走 `@bot.command`，进出频道走 `@bot.on_event`，按钮点击走 `MESSAGE_BTN_CLICK` 事件；
 HTTP 也复用 khl 已有的会话（同一个连接池/token/限流）。
 
+## 网页控制台
+
+启动 `main.py` 就行，网页服务由主进程一起带起来，不用另开窗口。
+浏览器打开 <http://127.0.0.1:8720/>：
+
+| 页面 | 能做什么 |
+| --- | --- |
+| 概览 | 昵称 / ID / 服务器数、进程内存、线程与协程数、语音状态、命令清单、配置摘要 |
+| 实时日志 | 每 1.2 秒增量拉新日志，**每行就是 Python 控制台那一行原文**（`时间 \| 级别 \| 模块:函数:行号 \| 消息`，空格对齐、异常栈也照原样多行）；可按级别、关键词过滤；可暂停、清屏 |
+| 语音 | 选服务器 + 语音频道后加入 / 退出；拖音量（不重启推流）；直接输入文字让它播报 |
+| 发消息 | 选文字频道发 KMarkdown 消息，临时公告很方便 |
+| 运维 | 重启 / 关闭机器人，效果等同 `/restart` `/stop`，但不用在 KOOK 里操作 |
+
+几个设计点，改之前先看这里：
+
+- **默认只听 `127.0.0.1`**。想把 `WEB_HOST` 改成 `0.0.0.0` 让局域网访问时，**必须**同时设
+  `WEB_TOKEN`——控制台手里握着"重启 / 关闭机器人"的开关，不能让同一网段的人随手点。
+  没设令牌又监听非本机地址时，控制台**拒绝启动**（机器人照常运行，只打一条 error 日志）。
+- 令牌由前端存在 `localStorage`，每次请求放在 `X-Console-Token` 头里，服务端用
+  `hmac.compare_digest` 比对；重启 / 关闭接口还要求请求体带 `{"confirm": true}`。
+- 日志不是每秒重读整个文件：启动时从 `log/kook_bot.log` 尾部**倒读**几百行补历史，
+  之后靠一个 loguru sink 收实时条目，全部落在有上限的环形缓冲里
+  （`WEB_LOG_LINES`，默认 400 条，长时间运行不会涨）。前端用 `?after=<游标>` 只取新增。
+- **日志行不做二次排版**：每条记录带一个 `line` 字段，内容就是控制台/文件里的那一整行
+  （`core.logging.LOG_FORMAT` 的 `时间 | 级别 | 模块:函数:行号 | 消息`），网页原样显示，
+  于是在网页上看到什么，就能在 `log/kook_bot.log` 里 grep 到什么。`level` / `where` / `text`
+  只用于过滤和搜索；级别为空的行是异常栈续行，会跟着上一条一起保留。
+- 它**不属于 `features/`**：没有命令也没有事件，是进程级服务。对接走 `Context.services`——
+  语音模块自己登记 `ctx.services["voice"]`，控制台按名字取，双方都不 import 对方。
+- 重启和 `/restart` 走同一条路径（`core/runtime.spawn_self`）：新进程起来 → 老进程 `os._exit`。
+  别在网页上连点两次；接口里也做了 `confirm` 与"已经在重启中（409）"的双重拦截。
+- aiohttp 中间件必须是模块级函数并带 `@web.middleware`。写成实例方法会被当成旧式中间件，
+  调用时按 `(app, handler)` 传参，报 `AttributeError: 'Application' object has no attribute 'path'`。
+
+调试：`python tools\webconsole_probe.py` 会用假 bot 把每个接口打一遍（含 401 鉴权、400 参数校验）；
+加 `--serve` 则只起服务不退出，改样式时能边看边调；加 `--token xxx` 顺便验证令牌模式。
+
 ## 配置项
 
 `config/.env`（或 `config1/.env`）：
@@ -195,6 +239,12 @@ VOICE_TTS_RATE=+0%                     # +8% 略快，-10% 略慢
 VOICE_VOLUME=80
 VOICE_CACHE_MB=6                       # PCM 缓存上限（硬上限）
 VOICE_CACHE_ITEMS=32
+# 网页控制台（都可省略，下面是默认值）
+WEB_ENABLED=1                          # 0 = 关掉网页控制台
+WEB_HOST=127.0.0.1                     # 改成非本机地址时必须同时设 WEB_TOKEN
+WEB_PORT=8720
+WEB_TOKEN=                             # 访问令牌，留空且只听本机时不校验
+WEB_LOG_LINES=400                      # 控制台内存里保留的日志条数
 ```
 
 `config/setting.json`：

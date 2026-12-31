@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KOOK 机器人控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%237c5cff'/%3E%3Ctext x='32' y='45' font-family='Segoe UI,Arial' font-size='34' font-weight='700' fill='%23fff' text-anchor='middle'%3EK%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">K</span>
+    <div class="brand-text">
+      <h1>KOOK 机器人控制台</h1>
+      <p class="sub" id="serverTime">正在连接…</p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span class="badge badge-idle" id="onlineBadge">检测中</span>
+    <span class="sub" id="uptimeText">—</span>
+    <button class="btn btn-ghost" id="refreshBtn" type="button">刷新</button>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab is-active" data-tab="overview" type="button">概览</button>
+  <button class="tab" data-tab="logs" type="button">实时日志</button>
+  <button class="tab" data-tab="voice" type="button">语音</button>
+  <button class="tab" data-tab="message" type="button">发消息</button>
+  <button class="tab" data-tab="ops" type="button">运维</button>
+</nav>
+
+<main>
+  <!-- ---------------------------------------------------------------- 概览 -->
+  <section class="panel" id="panel-overview">
+    <div class="card-grid">
+      <article class="card">
+        <h2>机器人</h2>
+        <p class="kv">昵称<span id="botName">—</span></p>
+        <p class="kv">ID<span class="mono" id="botId">—</span></p>
+        <p class="kv">所在服务器<span id="guildCount">—</span></p>
+      </article>
+
+      <article class="card">
+        <h2>进程</h2>
+        <p class="kv">内存<span id="procRss">—</span></p>
+        <p class="kv">线程 / 协程<span id="procThreads">—</span></p>
+        <p class="kv">PID / Python<span id="procPid">—</span></p>
+      </article>
+
+      <article class="card">
+        <h2>语音</h2>
+        <p class="kv">状态<span id="ovVoiceBadge">—</span></p>
+        <p class="kv">频道<span id="ovVoiceChannel">—</span></p>
+        <p class="kv">音量 / 成员<span id="ovVoiceVolume">—</span></p>
+      </article>
+
+      <article class="card">
+        <h2>命令与日志</h2>
+        <p class="kv">命令数<span id="commandCount">—</span></p>
+        <p class="kv">缓冲日志<span id="logCount">—</span></p>
+        <p class="kv">最后一条消息<span id="lastMessage">—</span></p>
+      </article>
+    </div>
+
+    <article class="card">
+      <h2>功能模块</h2>
+      <div class="chips" id="featureChips"><span class="hint">—</span></div>
+    </article>
+
+    <article class="card">
+      <h2>已注册命令</h2>
+      <div class="chips mono-chips" id="commandChips"><span class="hint">—</span></div>
+    </article>
+
+    <article class="card">
+      <h2>配置</h2>
+      <div class="config-grid">
+        <p class="kv">控制台地址<span class="mono" id="cfgAddr">—</span></p>
+        <p class="kv">访问令牌<span id="cfgAuth">—</span></p>
+        <p class="kv">日志级别<span id="cfgLevel">—</span></p>
+        <p class="kv">管理员数<span id="cfgAdmin">—</span></p>
+        <p class="kv">TTS 音色<span class="mono" id="cfgVoice">—</span></p>
+        <p class="kv">控制台启动<span id="cfgStarted">—</span></p>
+      </div>
+    </article>
+  </section>
+
+  <!-- ---------------------------------------------------------------- 日志 -->
+  <section class="panel" id="panel-logs" hidden>
+    <div class="log-toolbar">
+      <select class="input" id="logLevel">
+        <option value="">全部级别</option>
+        <option value="DEBUG">DEBUG 以上</option>
+        <option value="INFO">INFO 以上</option>
+        <option value="WARNING">WARNING 以上</option>
+        <option value="ERROR">ERROR 以上</option>
+      </select>
+      <input class="input grow" id="logKeyword" type="search" placeholder="搜索关键词，例如 voice / 40000">
+      <label class="check"><input type="checkbox" id="logAutoScroll" checked> 自动滚动</label>
+      <button class="btn btn-ghost" id="logPauseBtn" type="button">暂停</button>
+      <button class="btn btn-ghost" id="logClearBtn" type="button">清屏</button>
+    </div>
+    <div class="log-list" id="logList"></div>
+    <p class="hint" id="logHint">等待日志…</p>
+  </section>
+
+  <!-- ---------------------------------------------------------------- 语音 -->
+  <section class="panel" id="panel-voice" hidden>
+    <article class="card">
+      <h2>连接</h2>
+      <div class="row">
+        <select class="input" id="voiceGuild"></select>
+        <select class="input grow" id="voiceChannel"></select>
+        <button class="btn" id="voiceJoinBtn" type="button">加入</button>
+        <button class="btn btn-ghost" id="voiceLeaveBtn" type="button">退出</button>
+      </div>
+      <p class="hint">当前：<span id="voiceStateText">未在语音频道</span></p>
+    </article>
+
+    <article class="card">
+      <h2>音量</h2>
+      <div class="row">
+        <button class="btn btn-ghost" id="volMinus" type="button">−5</button>
+        <input class="slider grow" id="volSlider" type="range" min="0" max="100" step="5" value="80">
+        <button class="btn btn-ghost" id="volPlus" type="button">+5</button>
+        <strong class="vol-value" id="volValue">80%</strong>
+      </div>
+      <p class="hint">改音量不会重启推流进程：缩放发生在 Python 侧的 PCM 采样上。</p>
+    </article>
+
+    <article class="card">
+      <h2>让它说话</h2>
+      <textarea class="input textarea" id="speakText" rows="3" placeholder="输入要播报的文字，例如：网页控制台测试一声"></textarea>
+      <div class="row row-end">
+        <button class="btn" id="speakBtn" type="button">播报</button>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2>频道成员</h2>
+      <ul class="member-list" id="voiceMembers"><li class="hint">暂无</li></ul>
+    </article>
+  </section>
+
+  <!-- ---------------------------------------------------------------- 消息 -->
+  <section class="panel" id="panel-message" hidden>
+    <article class="card">
+      <h2>发送消息</h2>
+      <div class="row">
+        <select class="input" id="msgGuild"></select>
+        <select class="input grow" id="msgChannel"></select>
+      </div>
+      <textarea class="input textarea" id="msgText" rows="4" placeholder="支持 KMarkdown：**加粗**、*斜体*、`代码`、(met)用户ID(met)"></textarea>
+      <div class="row row-end">
+        <label class="check"><input type="checkbox" id="msgKeep"> 发送后保留内容</label>
+        <button class="btn" id="msgSendBtn" type="button">发送</button>
+      </div>
+      <p class="hint" id="msgResult"></p>
+    </article>
+  </section>
+
+  <!-- ---------------------------------------------------------------- 运维 -->
+  <section class="panel" id="panel-ops" hidden>
+    <article class="card">
+      <h2>重启机器人</h2>
+      <p class="hint">先通知 KOOK 下线，再用新进程启动。控制台会断几秒，刷新页面即可回来。</p>
+      <button class="btn btn-warn" id="restartBtn" type="button">重启</button>
+    </article>
+
+    <article class="card">
+      <h2>关闭机器人</h2>
+      <p class="hint">进程直接退出，不会自动拉起；下次需要手动运行 main.py。</p>
+      <button class="btn btn-danger" id="stopBtn" type="button">关闭</button>
+    </article>
+  </section>
+</main>
+
+<div class="toast" id="toast" hidden></div>
+
+<div class="auth-mask" id="authMask" hidden>
+  <form class="auth-box" id="authForm">
+    <h2>需要访问令牌</h2>
+    <p class="hint">这个控制台配置了 WEB_TOKEN，输入令牌后继续（只存在浏览器本地）。</p>
+    <input class="input" id="authInput" type="password" placeholder="WEB_TOKEN" autocomplete="current-password">
+    <div class="row row-end">
+      <button class="btn" type="submit">进入控制台</button>
+    </div>
+    <p class="hint error" id="authError"></p>
+  </form>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
